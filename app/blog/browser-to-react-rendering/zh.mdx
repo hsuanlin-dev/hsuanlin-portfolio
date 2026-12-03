@@ -150,17 +150,17 @@ React 不會自己把 pixel 畫到螢幕上，它只是站在瀏覽器前面，�
 ```
 State update
     ↓
-React render              ┐
-    ↓                     │
-Reconciliation            │ React 的工作
-    ↓                     │
-Commit                    ┘
+React render               ┐
+    ↓                      │
+Reconciliation             │ React 的工作
+    ↓                      │
+Commit                     ┘
     ↓
 Real DOM changes
     ↓
-Browser rendering         ┐
-    ↓                     │ 瀏覽器的工作
-Layout / Paint / Composite┘
+Browser rendering          ┐
+    ↓                      │ 瀏覽器的工作
+Layout / Paint / Composite ┘
 ```
 
 下半段就是第 2 節的瀏覽器 pipeline，一點都沒有改變。接下來三節，逐一拆開 React 負責的上半段。
@@ -439,15 +439,15 @@ function App() {
 1.  使用者點擊按鈕
 2.  click handler 執行
 3.  呼叫 setOpen(true)
-4.  React 安排一次更新（此時 DOM 尚未改變）        → 第 5 節
-5.  App 重新 render，產生新的 element tree        → 第 5 節
+4.  React 安排一次更新（此時 DOM 尚未改變）        
+5.  App 重新 render，產生新的 element tree        
 6.  React 比對前後差異：
       上一次：Modal 不存在
       這一次：Modal 存在
-7.  Reconciliation 判斷需要新增 Modal 的 DOM 節點  → 第 6 節
-8.  Commit phase 將 Modal 的 DOM 插入頁面         → 第 7 節
-9.  瀏覽器重新計算樣式與 Layout                   → 第 8 節
-10. 瀏覽器 Paint 與 Composite                     → 第 8 節
+7.  Reconciliation 判斷需要新增 Modal 的 DOM 節點  
+8.  Commit phase 將 Modal 的 DOM 插入頁面         
+9.  瀏覽器重新計算樣式與 Layout                   
+10. 瀏覽器 Paint 與 Composite                     
 11. 使用者看到 Modal
 ```
 

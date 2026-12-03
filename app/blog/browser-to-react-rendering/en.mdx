@@ -150,17 +150,17 @@ React does not draw pixels to the screen itself. It sits in front of the browser
 ```
 State update
     ↓
-React render              ┐
-    ↓                     │
-Reconciliation            │ React's work
-    ↓                     │
-Commit                    ┘
+React render               ┐
+    ↓                      │
+Reconciliation             │ React's work
+    ↓                      │
+Commit                     ┘
     ↓
 Real DOM changes
     ↓
-Browser rendering         ┐
-    ↓                     │ Browser's work
-Layout / Paint / Composite┘
+Browser rendering          ┐
+    ↓                      │ Browser's work
+Layout / Paint / Composite ┘
 ```
 
 The lower half of this diagram is still the same browser pipeline from Section 2 — React does not replace it. The next three sections focus on the React-specific part at the top.
@@ -443,16 +443,16 @@ From the moment the user clicks `Open` to the moment the Modal actually appears 
 1.  The user clicks the button
 2.  The click handler executes
 3.  setOpen(true) is called
-4.  React schedules an update (the DOM has not changed yet)  → Section 5
-5.  App renders again and produces a new element tree        → Section 5
+4.  React schedules an update (the DOM has not changed yet)  
+5.  App renders again and produces a new element tree        
 6.  React compares the new tree with the previous one:
       Before: Modal did not exist
       Now:    Modal exists
 7.  Reconciliation determines new DOM nodes for Modal
-    need to be added                                         → Section 6
-8.  Commit Phase inserts the Modal's DOM nodes into the page → Section 7
-9.  The browser recalculates styles and Layout               → Section 8
-10. The browser Paints and Composites the result             → Section 8
+    need to be added                                         
+8.  Commit Phase inserts the Modal's DOM nodes into the page 
+9.  The browser recalculates styles and Layout               
+10. The browser Paints and Composites the result             
 11. The user sees the Modal
 ```
 
