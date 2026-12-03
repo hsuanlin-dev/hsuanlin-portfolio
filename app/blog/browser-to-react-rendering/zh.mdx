@@ -439,15 +439,15 @@ function App() {
 1.  使用者點擊按鈕
 2.  click handler 執行
 3.  呼叫 setOpen(true)
-4.  React 安排一次更新（此時 DOM 尚未改變）        
-5.  App 重新 render，產生新的 element tree        
+4.  React 安排一次更新（此時 DOM 尚未改變）
+5.  App 重新 render，產生新的 element tree
 6.  React 比對前後差異：
       上一次：Modal 不存在
       這一次：Modal 存在
-7.  Reconciliation 判斷需要新增 Modal 的 DOM 節點  
-8.  Commit phase 將 Modal 的 DOM 插入頁面         
-9.  瀏覽器重新計算樣式與 Layout                   
-10. 瀏覽器 Paint 與 Composite                     
+7.  Reconciliation 判斷需要新增 Modal 的 DOM 節點
+8.  Commit phase 將 Modal 的 DOM 插入頁面
+9.  瀏覽器重新計算樣式與 Layout
+10. 瀏覽器 Paint 與 Composite
 11. 使用者看到 Modal
 ```
 

@@ -443,16 +443,16 @@ From the moment the user clicks `Open` to the moment the Modal actually appears 
 1.  The user clicks the button
 2.  The click handler executes
 3.  setOpen(true) is called
-4.  React schedules an update (the DOM has not changed yet)  
-5.  App renders again and produces a new element tree        
+4.  React schedules an update (the DOM has not changed yet)
+5.  App renders again and produces a new element tree
 6.  React compares the new tree with the previous one:
       Before: Modal did not exist
       Now:    Modal exists
 7.  Reconciliation determines new DOM nodes for Modal
-    need to be added                                         
-8.  Commit Phase inserts the Modal's DOM nodes into the page 
-9.  The browser recalculates styles and Layout               
-10. The browser Paints and Composites the result             
+    need to be added
+8.  Commit Phase inserts the Modal's DOM nodes into the page
+9.  The browser recalculates styles and Layout
+10. The browser Paints and Composites the result
 11. The user sees the Modal
 ```
 
