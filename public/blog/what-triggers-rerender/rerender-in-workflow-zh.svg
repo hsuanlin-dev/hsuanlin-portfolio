@@ -1,4 +1,4 @@
-<svg width="100%" viewBox="0 0 680 920" role="img" xmlns="http://www.w3.org/2000/svg" xmlns:c2pa="http://c2pa.org/manifest">
+<svg width="680" height="920" viewBox="0 0 680 920" role="img" xmlns="http://www.w3.org/2000/svg" xmlns:c2pa="http://c2pa.org/manifest">
   <title>Re-render 在流程中的位置</title>
   <desc>四種 re-render 來源觸發元件重新執行，接著經過 Reconciliation（Render 階段）、Commit 階段與瀏覽器繪製</desc>
   <defs>

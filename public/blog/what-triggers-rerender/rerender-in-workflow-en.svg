@@ -1,4 +1,4 @@
-<svg width="100%" viewBox="0 0 680 930" role="img" xmlns="http://www.w3.org/2000/svg" xmlns:c2pa="http://c2pa.org/manifest">
+<svg width="680" height="930" viewBox="0 0 680 930" role="img" xmlns="http://www.w3.org/2000/svg" xmlns:c2pa="http://c2pa.org/manifest">
   <title>Where re-render fits in the flow</title>
   <desc>Four sources trigger a re-render, followed by reconciliation (render phase), the commit phase, and browser paint</desc>
   <defs>
