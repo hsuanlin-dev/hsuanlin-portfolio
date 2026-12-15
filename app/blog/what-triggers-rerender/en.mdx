@@ -1,728 +1,383 @@
-{/* description: A React component doesn't re-render only when its props change. This article explores three common re-render paths—state updates, parent re-renders, and Context changes—and explains how React.memo works, why object and function references affect memoization, and when rendering optimizations are actually worth using. */}
+{/* description: Why does a React component re-render? Using a single Parent/Child example, this article breaks down four update sources—its own state, new props from the parent, a parent update with unchanged props, and Context changes—and explains which renders React.memo can skip, how object and function references affect memo and Context, and when optimizing is actually worth it. */}
 
-# What Actually Triggers a React Re-render? From Props and State to Context and React.memo
+# What Actually Triggers a React Re-render? From Props, State, and Context to React.memo
 
 ## TL;DR
 
-In React, a component can re-render for several reasons: its own state changes, its parent re-renders, or a Context it consumes changes.
+`Child` re-renders when its own state or a Context it reads changes. When its parent re-renders, `Child` re-renders too by default, whether or not the props it receives have changed. `React.memo` can skip a parent-triggered render when props are unchanged, but it doesn't block updates from `Child`'s own state or from Context.
 
-One of the most common misconceptions is about props: **unchanged props don't guarantee that a child component won't re-render.** When a parent re-renders, React normally processes its child components again. Even if a child receives exactly the same props as before, its function may still execute.
+If an object or function in props is recreated on every render, `React.memo` still sees the props as changed. In that case, you can use `useMemo` or `useCallback` to keep the reference stable. The same applies to an object passed as a Context `value`.
 
-`React.memo` helps prevent unnecessary child renders caused by parent updates when the child's props haven't changed.
-
-However, `memo` doesn't prevent a component from re-rendering when its own state changes or when a Context it consumes updates. Also, if object or function props are recreated on every render, their references change — even when their contents appear identical — preventing `memo` from skipping the render.
-
-The goal isn't to minimize every possible render. It's this:
-
-> **Understand what triggered a render, then decide whether optimizing it is actually worthwhile.**
+Understanding where each render comes from, and then deciding whether it's worth skipping, matters more than chasing a lower render count.
 
 ---
 
-## 1. Why Does a Child Re-render When Its Props Haven't Changed?
+## 1. Start with the Map: Where Re-render Fits in the Flow
 
-Consider this simple example:
+![Where re-render fits in the flow](/blog/what-triggers-rerender/rerender-in-workflow-en.svg)
+
+The top half of the diagram lists the common update sources for `Child`. Each of them can lead React to call the component function again. **In this article, a re-render means the component function runs again. It doesn't mean the screen is necessarily redrawn.**
+
+The bottom half shows what happens after a re-render: React compares the component's output with the previous result and updates the real DOM only if something differs. After that, the browser may also need to paint. These are separate things:
+
+| Term | What actually happens | Does it always happen? |
+| --- | --- | --- |
+| Re-render | The component function runs again to calculate the new UI | Whenever an update source causes the component to run |
+| DOM update | The differences found by comparison are applied to the real DOM | Only when there are differences |
+| Browser paint | The browser updates the screen | Depends on DOM updates and the browser's scheduling |
+
+So a re-render doesn't mean the real DOM must change. If the comparison finds no differences, the screen may not change at all. This article focuses on where re-renders come from and whether `React.memo` can skip them. For the DOM and browser painting side, see the previous article, Browser Rendering.
+
+---
+
+## 2. Why Does `Child` Re-render? Four Cases
+
+> Here are the common reasons `Child` re-renders. Changed `props` are the result of a parent re-render, not a separate trigger. Even if `props` haven't changed, `Child` still re-renders along with its parent by default.
+
+| # | Case | Why `Child` re-renders |
+| --- | --- | --- |
+| 1 | `Child`'s own state changes | The component's own state updates |
+| 2 | The parent passes different props | The parent updates and passes down new props |
+| 3 | The parent updates, but props are unchanged | Children run along with their parent by default |
+| 4 | A Context `Child` reads changes | Context notifies the components that read it |
+
+---
+
+## 3. One Example, Four Cases
 
 ```jsx
-import { useState } from 'react'
-
-function Child({ name }) {
-  console.log('Child render')
-  return <p>{name}</p>
-}
+const ThemeContext = createContext('light')
 
 function Parent() {
   const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        count: {count}
-      </button>
-
-      <Child name="Joey" />
-    </>
-  )
-}
-```
-
-Every time the button is clicked, `count` changes and Parent re-renders. But you'll also see `Child render` appear in the console again.
-
-What's interesting is that `<Child name="Joey" />` hasn't changed at all. The `name` prop was `'Joey'` before, and it's still `'Joey'` now.
-
-**So why does Child execute again?**
-
-The confusion comes from a common but incomplete assumption:
-
-> When props change, a component re-renders.
-
-That's generally true, but it doesn't mean the reverse is also true:
-
-> If props don't change, a component won't re-render.
-
-That assumption is incorrect.
-
-To understand why, we first need to clarify what React actually means by rendering.
-
----
-
-## 2. React Rendering Is Not the Same as Repainting the Screen
-
-In the previous article on Browser Rendering, we separated React rendering, DOM mutations, and browser painting into distinct stages.
-
-For now, the key idea is:
-
-> **React rendering is the process of calculating what the UI should look like. For function components, this typically involves executing the component function again.**
-
-For example:
-
-```jsx
-function Child({ name }) {
-  console.log('Child render')
-  return <p>{name}</p>
-}
-```
-
-When React executes `Child` again, it produces a new description of the UI and determines whether any DOM updates are necessary.
-
-But executing a component function doesn't necessarily mean the DOM changes, and it certainly doesn't mean the browser must repaint the screen.
-
-Throughout this article, when we discuss re-rendering, we're primarily asking:
-
-> Why does React need to execute this component again?
-
-Not:
-
-> Why does the browser need to repaint the screen?
-
-These processes are related, but they're not the same thing.
-
----
-
-## 3. State: The Most Direct Cause of a Re-render
-
-Let's start with the simplest case:
-
-```jsx
-function Counter() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <button onClick={() => setCount(c => c + 1)}>
-      {count}
-    </button>
-  )
-}
-```
-
-When `setCount` is called, React receives a state update and schedules the component to update.
-
-The process can be simplified as:
-
-```
-setState
-   ↓
-React schedules an update
-   ↓
-Component re-renders
-   ↓
-Calculates the new UI
-```
-
-However, there's an important detail: **calling a state setter doesn't always result in a meaningful update.**
-
-For example:
-
-```js
-setCount(0)
-```
-
-If `count` is already `0`, React can use `Object.is` to compare the previous and next state values and skip an unnecessary update. In some situations, React may still execute the component function but discard the result.
-
-The same principle applies to objects:
-
-```js
-setUser(user)
-```
-
-If `user` still refers to the same object, React may determine that the state hasn't changed. This is why directly mutating a state object and passing the same reference back to its setter may not produce the expected update. It's also why React emphasizes keeping state immutable.
-
-In short, **a state update causes React to process an update starting from the component that owns the state, but an unchanged value may allow React to bail out.**
-
----
-
-## 4. Parent Re-renders: Why Does a Child Execute Even When Its Props Haven't Changed?
-
-Let's return to the original example:
-
-```jsx
-function Parent() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
-      </button>
-
-      <Child name="Joey" />
-    </>
-  )
-}
-```
-
-When `count` changes:
-
-```
-count updates
-   ↓
-Parent re-renders
-   ↓
-React recalculates Parent's children
-   ↓
-Child also re-renders by default
-```
-
-After executing Parent, React produces a new UI description that includes `<Child name="Joey" />`. For a regular child component without memoization, React normally executes it again, even if its props are identical to the previous render.
-
-This means **a child's re-render isn't determined solely by whether its props changed.**
-
-So what role do props actually play?
-
-```jsx
-function Parent() {
   const [name, setName] = useState('Joey')
-
-  return <Child name={name} />
-}
-```
-
-Suppose `name` changes from `'Joey'` to `'Alex'`:
-
-```
-Parent state updates
-   ↓
-Parent re-renders
-   ↓
-Creates a new Child element and props
-   ↓
-Child re-renders
-```
-
-In practice, this is often simplified to `Props changed → Child re-renders`. But technically, props aren't an independent update-scheduling mechanism like `setState`.
-
-In this example, Parent's state update initiates the process. Parent executes again, and React then processes Child.
-
-React also doesn't perform a props equality check for every regular component by default. Comparisons have their own cost, and for a simple component, executing it again may actually be cheaper.
-
-A useful mental model is:
-
-> When a parent re-renders, React normally continues processing its children. It can skip some of that work only when specific bailout conditions are met.
-
-This is exactly where `React.memo` becomes useful.
-
----
-
-## 5. React.memo: Skipping Unnecessary Re-renders
-
-Let's wrap Child with `memo`:
-
-```jsx
-import { memo } from 'react'
-
-const Child = memo(function Child({ name }) {
-  console.log('Child render')
-  return <p>{name}</p>
-})
-```
-
-Parent remains unchanged:
-
-```jsx
-function Parent() {
-  const [count, setCount] = useState(0)
+  const [theme, setTheme] = useState('light')
 
   return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
+    <ThemeContext.Provider value={theme}>
+      {/* Case 3: +1 */}
+      <button onClick={() => setCount(c => c + 1)}>+1</button>
+      {/* Case 2: Change name */}
+      <button onClick={() => setName(n => (n === 'Joey' ? 'Alex' : 'Joey'))}>
+        Change name
       </button>
-
-      <Child name="Joey" />
-    </>
+      {/* Case 4: Change theme */}
+      <button onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))}>
+        Change theme
+      </button>
+      <Child name={name} />
+    </ThemeContext.Provider>
   )
 }
-```
 
-Now, clicking the button still updates `count`, causing Parent to re-render. But when React reaches the memoized Child, it compares the previous and next props:
-
-```
-Parent re-renders
-       ↓
-   React.memo
-       ↓
- Are props equal?
-     /    \
-   Yes     No
-    ↓       ↓
-  Skip    Render
-```
-
-By default, `React.memo` compares each prop using `Object.is`. For example:
-
-```jsx
-<Child name="Joey" age={30} />
-```
-
-If both `name` and `age` are unchanged, and no other updates need to be processed, React can skip executing Child again.
-
-So the primary purpose of `memo` is:
-
-> **To avoid unnecessary child renders when the parent re-renders but the child's props haven't changed.**
-
-However, `React.memo` is a performance optimization, not a guarantee that a component will never re-render.
-
----
-
-## 6. What React.memo Can't Prevent: State and Context Updates
-
-`React.memo` primarily handles props comparisons during parent updates. A component's own state and the Context it consumes can still trigger a re-render.
-
-### Case 1: The Child's Own State Changes
-
-```jsx
-const Child = memo(function Child({ name }) {
+function Child({ name }) {
+  const theme = useContext(ThemeContext)
   const [open, setOpen] = useState(false)
 
   console.log('Child render')
 
   return (
-    <>
+    <div className={theme}>
       <p>{name}</p>
-
-      <button onClick={() => setOpen(v => !v)}>
-        Toggle
-      </button>
-
-      {open && <div>Details</div>}
-    </>
-  )
-})
-```
-
-Even though Child is wrapped in `memo`, clicking the Toggle button causes:
-
-```
-Child state updates
-   ↓
-Child re-renders
-```
-
-This is expected and necessary because the update comes from Child's own state, not merely from its parent executing again.
-
-### Case 2: A Consumed Context Changes
-
-Suppose we have a `ThemeContext`:
-
-```jsx
-const ThemeContext = createContext('light')
-
-const Child = memo(function Child() {
-  const theme = useContext(ThemeContext)
-
-  console.log('Child render')
-
-  return <div className={theme}>Hello</div>
-})
-```
-
-App provides the Context value:
-
-```jsx
-function App() {
-  const [theme, setTheme] = useState('light')
-
-  return (
-    <ThemeContext.Provider value={theme}>
-      <button
-        onClick={() =>
-          setTheme(t =>
-            t === 'light' ? 'dark' : 'light'
-          )
-        }
-      >
-        Change theme
-      </button>
-
-      <Child />
-    </ThemeContext.Provider>
+      {/* Case 1: Toggle */}
+      <button onClick={() => setOpen(v => !v)}>Toggle</button>
+      {open && <p>Details</p>}
+    </div>
   )
 }
 ```
 
-Even though Child has no props and is wrapped in `memo`, it still needs to re-render whenever the `ThemeContext` value changes.
+`Parent` is the parent of `Child`. Whenever this article says "the parent re-renders," it means the `Parent` component runs again.
 
-```
-Context value changes
-   ↓
-Consumers of that Context receive an update
-   ↓
-Child re-renders
-```
-
-The reason is straightforward: Child's props haven't changed, but the `theme` value it actually uses has. If React skipped the update simply because the props were unchanged, the UI wouldn't reflect the latest Context value.
-
-React also compares Context values using `Object.is`. If a Provider creates a new object on every render, consumers may receive updates even when the object's contents appear unchanged.
-
-At this point, we can identify three common re-render paths:
-
-```
-① A component's own state updates
-② Its parent re-renders
-③ A Context it consumes changes
-```
-
-`React.memo` primarily helps avoid unnecessary renders caused by the second path.
-
----
-
-## 7. Why Objects and Functions Affect React.memo
-
-Now let's look at another common issue: why does a child keep re-rendering even after being wrapped in `React.memo`?
-
-Consider this example:
-
-```jsx
-const Child = memo(function Child({ config }) {
-  console.log('Child render')
-  return <div>{config.theme}</div>
-})
-
-function Parent() {
-  const [count, setCount] = useState(0)
-
-  const config = {
-    theme: 'dark'
-  }
-
-  return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
-      </button>
-
-      <Child config={config} />
-    </>
-  )
-}
-```
-
-The `config` object always appears to contain the same value: `{ theme: 'dark' }`. Yet every time Parent re-renders, Child executes again.
-
-The problem isn't that `React.memo` is broken. It's that JavaScript compares objects differently from primitive values.
-
-### Primitive Values vs. Reference Equality
-
-For primitive values such as numbers and strings:
-
-```js
-1 === 1           // true
-'dark' === 'dark' // true
-```
-
-But objects, arrays, and functions are compared by reference:
-
-```js
-const a = { theme: 'dark' }
-const b = { theme: 'dark' }
-
-a === b // false
-
-const f = () => {}
-const g = () => {}
-
-f === g // false
-```
-
-These examples use `===`, which produces the same results as `Object.is` for these particular values. Two objects can have identical contents and still be considered different if they don't share the same reference.
-
-Back in Parent:
-
-```js
-const config = {
-  theme: 'dark'
-}
-```
-
-Every time Parent executes, a new object is created.
-
-```
-First render
-config → Object A
-
-Second render
-config → Object B
-
-Object A !== Object B
-```
-
-When `memo` compares the props:
-
-```
-previousConfig !== nextConfig
-   ↓
-Props are different
-   ↓
-Child re-renders
-```
-
-So `memo` is working correctly. The object reference really did change.
-
-Functions behave the same way:
-
-```jsx
-<Child onSave={() => save()} />
-```
-
-Every time Parent renders, a new arrow function is created. Even if the function body is identical, the reference is different.
-
-### useMemo and useCallback
-
-This is one situation where `useMemo` and `useCallback` can help.
-
-If `config` doesn't need to change between renders:
-
-```js
-const config = useMemo(() => ({
-  theme: 'dark'
-}), [])
-```
-
-If a callback depends on `save`:
-
-```js
-const handleSave = useCallback(() => {
-  save()
-}, [save])
-```
-
-When their dependencies remain unchanged, React can normally reuse the previously cached value or function reference. The distinction is simple:
-
-* `useMemo` caches a computed value.
-* `useCallback` caches a function reference.
-
-However, dependency arrays must include the reactive values used by the calculation or callback. They shouldn't be set to `[]` just to keep a reference stable.
-
-Also, memoization is a performance optimization, not a semantic guarantee that a reference will be preserved forever.
-
----
-
-## 8. Are React.memo, useMemo, and useCallback Always Worth Using?
-
-Once you understand reference equality, it's tempting to think:
-
-> If changing references can cause unnecessary renders, shouldn't I wrap every object in useMemo, every function in useCallback, and every component in React.memo?
-
-Usually, no. There are three main reasons:
-
-1. **Memoization has a cost.** React needs to maintain cached values and compare dependencies or props, which also requires resources.
-2. **Stable references don't always prevent re-renders.** If Child isn't memoized, simply keeping its props references stable usually won't prevent it from re-rendering with Parent.
-3. **Overusing memoization increases complexity.** Adding memoization everywhere can make code harder to read without delivering meaningful performance improvements.
-
-For example:
+### Case 1: `Child`'s Own State Changes (Toggle)
 
 ```jsx
 function Child({ name }) {
-  return <span>{name}</span>
-}
-```
-
-For a component this simple, rendering may be extremely cheap. Even if we change it to:
-
-```jsx
-const Child = memo(function Child({ name }) {
-  return <span>{name}</span>
-})
-```
-
-that doesn't automatically make it faster. We're essentially trading the cost of comparing props for the opportunity to skip a component render. If props change almost every time, or the component is already very cheap to render, the benefit may be negligible.
-
-In general, `React.memo` tends to be more useful when a parent re-renders frequently, the child has a meaningful rendering cost, and its props remain unchanged most of the time.
-
-Likewise, `useMemo` and `useCallback` aren't limited to supporting memoized children. They can also help avoid repeated expensive computations or maintain stable references where dependencies require them.
-
-Projects using React Compiler may also benefit from automatic memoization, reducing the need for some manual optimizations.
-
-The more reliable approach is:
-
-> **Identify an actual performance bottleneck first, then use tools such as React DevTools Profiler to determine which renders are worth optimizing.**
-
----
-
-## 9. Putting It All Together: Identifying Re-render Sources
-
-Let's combine everything into one example. This time, we'll intentionally keep the `user` reference stable so it doesn't interfere with observing the different update sources.
-
-```jsx
-import {
-  createContext,
-  memo,
-  useContext,
-  useState
-} from 'react'
-
-const ThemeContext = createContext('light')
-
-const user = {
-  name: 'Joey'
-}
-
-const UserCard = memo(function UserCard({ user }) {
-  const theme = useContext(ThemeContext)
-  const [expanded, setExpanded] = useState(false)
-
-  console.log('UserCard render')
+  const [open, setOpen] = useState(false)
 
   return (
-    <div className={theme}>
-      <p>{user.name}</p>
-
-      <button onClick={() => setExpanded(v => !v)}>
-        Toggle
-      </button>
-
-      {expanded && <p>Details</p>}
+    <div>
+      <button onClick={() => setOpen(v => !v)}>Toggle</button>
+      {open && <p>Details</p>}
     </div>
   )
-})
+}
+```
 
-function App() {
+After clicking "Toggle":
+
+```
+open state updates (switches between true and false)
+→ Child re-renders
+```
+
+React compares the previous and next state with `Object.is`. If the value changed, React updates; if it's the same, React usually skips the update. When updating object state, create a new object instead of modifying the existing one. This is called an **immutable update**:
+
+```jsx
+const [user, setUser] = useState({ name: 'Joey' })
+
+// ❌ Mutating the original object: the reference is unchanged, so React may skip the update and the new name won't appear
+user.name = 'Roy'
+setUser(user)
+
+// ✅ Creating a new object: the reference changes, so React updates
+setUser(prev => ({ ...prev, name: 'Roy' }))
+```
+
+### Case 2: The Parent Updates and Passes New Props (Change name)
+
+```jsx
+// Parent
+const [name, setName] = useState('Joey')
+
+<button onClick={() => setName(n => (n === 'Joey' ? 'Alex' : 'Joey'))}>
+  Change name
+</button>
+
+<Child name={name} />
+```
+
+After clicking "Change name":
+
+```
+name state updates
+→ Parent re-renders
+→ Parent passes down the new name prop
+→ Child receives the new props and re-renders, showing the new name
+```
+
+The order matters: **the parent updates and re-renders first, and only then passes new props to `Child`.** Props are the result of the parent's update, not the starting point.
+
+### Case 3: The Parent Updates, but the Props Are Unchanged (+1)
+
+> **React's default behavior: when a parent renders, its children render too, without comparing props first.**
+
+```jsx
+// Parent
+const [count, setCount] = useState(0)
+
+<button onClick={() => setCount(c => c + 1)}>+1</button>
+<Child name={name} />
+```
+
+After clicking "+1":
+
+```
+count state updates
+→ Parent re-renders
+→ the name passed to Child is unchanged
+→ Child still re-renders by default
+```
+
+#### Solution: Wrap the Child Component with `React.memo`
+
+Wrap `Child` with `React.memo`, and declare it outside the parent so it isn't recreated on every parent render:
+
+```jsx
+const Child = React.memo(function Child({ name }) {
+  /* contents unchanged */
+})
+```
+
+When the parent re-renders, `React.memo` compares the previous and next props:
+
+```
+Parent re-renders
+→ compare Child's previous and next props
+├─ props are equal → skip the render caused by the parent (clicking "+1" in this example)
+└─ props differ → Child re-renders
+```
+
+### Case 4: A Context `Child` Reads Changes (Change theme)
+
+Case 3 showed that `React.memo` can skip parent-triggered updates when props are unchanged. However, if a Context that `Child` reads with `useContext` changes, `Child` still re-renders.
+
+```jsx
+// Parent
+<ThemeContext.Provider value={theme}>
+  <button onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))}>
+    Change theme
+  </button>
+  <Child name={name} />
+</ThemeContext.Provider>
+
+// Child
+const Child = React.memo(function Child({ name }) {
+  const theme = useContext(ThemeContext)
+  // ...
+})
+```
+
+Clicking "Change theme" changes the `theme` state, so the `value` passed to the Provider changes too, and `Child` receives a Context update:
+
+```
+theme state updates
+→ Parent re-renders
+→ the Provider's value changes
+→ Child re-renders because of the Context update
+```
+
+Even though `Child` uses `React.memo`, the Context update still makes it re-render. Compare this with clicking "+1": if both `name` and the Context value are unchanged, `React.memo` can skip the parent-triggered update.
+
+#### What Happens on "+1" If `theme` Is Wrapped in an Object?
+
+The example above passes the string `theme` directly to the Provider. Now let's wrap it in an object:
+
+```jsx
+// Parent
+<ThemeContext.Provider value={{ theme }}>
+  {/* ... */}
+</ThemeContext.Provider>
+
+// Child
+const { theme } = useContext(ThemeContext)
+```
+
+When you click "+1", `theme` doesn't change, but the `Parent` re-render creates a new `{ theme }` object. Because the object's reference differs from the previous one, React treats the Context `value` as changed and notifies `Child`, which reads this Context.
+
+#### Stabilizing the Object `value` with `useMemo`
+
+You can use `useMemo` to reuse the same object reference while `theme` is unchanged:
+
+```jsx
+const value = useMemo(() => ({ theme }), [theme])
+
+<ThemeContext.Provider value={value}>
+  {/* ... */}
+</ThemeContext.Provider>
+```
+
+Now clicking "+1" keeps the `value` reference the same, so no Context update is triggered by a new object. Only when `theme` changes does `useMemo` create a new `value` and notify `Child`.
+
+#### Using `React.memo` and `useMemo` Together
+
+Each tool handles one kind of update:
+
+- `React.memo`: when `Child`'s props are unchanged, it skips the re-render caused by the parent update.
+- `useMemo`: when `theme` is unchanged, it keeps the Context `value` reference the same, so Context doesn't notify `Child`.
+
+So when you click "+1", if `Child`'s props and `theme` are both unchanged, both kinds of update can be avoided:
+
+| Approach | Does `Child` re-render on "+1"? | Why |
+| --- | --- | --- |
+| Neither | Yes | The parent update renders `Child`, and the new object `value` also triggers a Context update |
+| `React.memo` only | Yes | The parent update is skipped, but the new Context `value` still notifies `Child` |
+| `useMemo` only | Yes | The Context `value` stays the same, but `Child` still renders along with its parent |
+| Both | No | The parent update is skipped, and the Context `value` stays the same |
+
+With `value` stabilized by `useMemo`, a new `value` is still created whenever `theme` changes, and `Child` re-renders because of the Context update. Even with `React.memo`, it still re-renders.
+
+---
+
+## 4. Tools for Avoiding Unnecessary Re-renders
+
+In short: `React.memo` wraps components, `useMemo` caches return values, and `useCallback` caches function references.
+
+| Tool | Purpose |
+| --- | --- |
+| `React.memo` | Skips child updates caused by the parent when props are unchanged |
+| `useMemo` | Caches a computed result, or keeps object and array references stable |
+| `useCallback` | Keeps function references stable |
+
+### How Does React Decide Whether a Value Changed?
+
+> React uses `Object.is` to compare previous and next state, the Context `value`, and the dependencies of `useMemo` and `useCallback`. By default, `React.memo` also uses `Object.is` to compare each prop one by one.
+
+- **Primitive values such as strings and numbers**: equal values count as unchanged.
+- **Objects, arrays, and functions**: compared by reference. Even with identical contents, a newly created one counts as changed.
+
+```jsx
+Object.is("light", "light")                       // true
+Object.is({ theme: "light" }, { theme: "light" }) // false: two different objects
+```
+
+Back to the earlier examples: in Case 1, after mutating `user.name` directly, `user` is still the same object, so `Object.is` treats it as unchanged and React may skip the update. Case 4's `value={{ theme }}` is the opposite: a new object is created every time, so even if `theme` hasn't changed, the `value` reference changes and Context notifies `Child`.
+
+### `React.memo`
+
+Case 3 already showed how `React.memo` skips parent-triggered updates. It's a performance optimization, not a guarantee that a component won't re-render, and it adds the cost of comparing props. It works best when the parent updates often, the child is expensive to render, and its props are mostly unchanged.
+
+### `useMemo` and `useCallback`
+
+A plain object or function is recreated on every render. With `useMemo` or `useCallback`, the previous reference is reused as long as the dependencies haven't changed. The example below extends the earlier `Parent`/`Child` example and assumes `Child` is already wrapped in `React.memo`:
+
+```jsx
+function Parent() {
   const [count, setCount] = useState(0)
-  const [theme, setTheme] = useState('light')
+  const [name] = useState('Joey')
+
+  // Plain version: a new object and function are created on every render
+  // const options = { size: 'lg' }
+  // const handleSave = () => console.log('saved')
+
+  // Cached version: the previous reference is reused while dependencies are unchanged
+  const options = useMemo(() => ({ size: 'lg' }), [])
+  const handleSave = useCallback(() => console.log('saved'), [])
 
   return (
-    <ThemeContext.Provider value={theme}>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
-      </button>
-
-      <button
-        onClick={() =>
-          setTheme(t =>
-            t === 'light' ? 'dark' : 'light'
-          )
-        }
-      >
-        Theme
-      </button>
-
-      <UserCard user={user} />
-    </ThemeContext.Provider>
+    <>
+      <button onClick={() => setCount(c => c + 1)}>+1</button>
+      <Child
+        name={name}
+        options={options}
+        onSave={handleSave}
+      />
+    </>
   )
 }
 ```
 
-Now let's examine three different situations.
+`useMemo` runs the calculation function and caches the value it returns; here, it caches the `options` object. `useCallback` doesn't call `handleSave`; it caches the function reference itself. When the dependencies are unchanged, React reuses the previous cache. When they change, `useMemo` recalculates and `useCallback` provides a new function reference.
 
-### Case 1: Count Changes
-
-```
-count updates
-   ↓
-App re-renders
-   ↓
-user reference stays the same
-   ↓
-Context value stays the same
-   ↓
-memo can skip UserCard's render
-```
-
-Because `user` is defined outside the component, it isn't recreated when App re-renders. As a result, UserCard receives the same prop reference, allowing `memo` to skip its render when no other updates are pending.
-
-### Case 2: Theme Changes
-
-```
-theme updates
-   ↓
-Context value changes
-   ↓
-UserCard consumes ThemeContext
-   ↓
-UserCard re-renders
-```
-
-Even though the `user` reference hasn't changed, `React.memo` can't prevent UserCard from updating because the Context value it consumes has changed.
-
-### Case 3: UserCard's Own Toggle
-
-```
-expanded updates
-   ↓
-UserCard's own state changes
-   ↓
-UserCard re-renders
-```
-
-This update comes from UserCard's own state and is unrelated to whether its parent's props have changed.
-
-### What If the User Reference Isn't Stable?
-
-Now suppose we move `user` inside App:
+If an object doesn't depend on the component's props or state, you can also move it outside the component so it isn't recreated on every render.
 
 ```jsx
-function App() {
-  const [count, setCount] = useState(0)
+const options = { size: 'lg' }
 
-  const user = {
-    name: 'Joey'
-  }
-
-  // Everything else stays the same
+function Parent() {
+  return <Child options={options} />
 }
 ```
 
-Every time App re-renders because `count` changes, it creates a new `user` object.
+Also pay attention to the dependency array: every prop and state value read inside the calculation or function must be listed. Missing dependencies can leave the cached result or function reading stale values. The following uses separate `price`, `quantity`, and `message` examples:
 
-```
-App re-renders
-   ↓
-A new user object is created
-   ↓
-user reference changes
-   ↓
-memo detects different props
-   ↓
-UserCard re-renders
+```jsx
+const total = useMemo(() => price * quantity, [price, quantity])
+
+const logMessage = useCallback(() => {
+  console.log(message)
+}, [message])
 ```
 
-Even though `user.name` hasn't changed, `React.memo` can no longer skip the render.
-
-This illustrates an important point: **whether memoization is effective depends not only on wrapping a component with `memo`, but also on the stability of its props' identities.**
+`useMemo` and `useCallback` are performance optimizations, not guarantees of correctness. Don't rely on React always keeping the cache.
 
 ---
 
-## 10. Conclusion: When Should You Actually Optimize?
+## 5. When Should You Optimize?
 
-Here's a summary of the most common situations:
+Once you know these tools, it's tempting to add memoization to every component, object, and function. But caching and comparing have their own costs and make code more complex. If there's no noticeable performance problem, you may not need them at all.
 
-| Situation | Will the component re-render? | Can React.memo prevent it? |
-| --- | --- | --- |
-| Its own state changes | Usually; unchanged values may trigger a bailout | No, not for necessary state updates |
-| Its parent re-renders | Regular children re-render by default | Yes, if props are unchanged and no other updates are pending |
-| Its props change | The child usually needs to re-render | Generally no |
-| A Context it consumes changes | The consumer updates | Not through memo alone |
-| The DOM actually changes | Not necessarily | This is a separate reconciliation/commit concern |
+You can work through these steps:
 
-So the first question shouldn't be:
+1. **Identify the update source.** Is it the component's own state, a parent update, changed props, or a Context change?
+2. **Check the impact of the update.** Does this render redo an expensive calculation or make interactions feel sluggish?
+3. **Try simple structural changes first.** For example, move state closer to the component that actually uses it to reduce unnecessary cascading updates.
+4. **Reach for caching tools only if the problem remains.** Use the React DevTools Profiler to find slow components or calculations, then choose the right tool.
 
-> How do I prevent re-renders?
+| Problem found | What to consider |
+| --- | --- |
+| The parent updates, but the child's props are unchanged | Use `React.memo` |
+| Objects or arrays passed to a memoized child are new every time | Use `useMemo` to stabilize the reference |
+| Functions passed to a memoized child are new every time | Use `useCallback` to stabilize the reference |
+| The Provider creates a new object `value` on every render | Use `useMemo` to stabilize `value` |
+| A calculation is slow and its dependencies rarely change | Use `useMemo` to cache the result |
 
-A better question is:
+If there's no obvious performance problem, there's no need to rush into memoization. If interactions really are slow, use the Profiler to find the bottleneck first, then optimize the component or calculation causing the delay. The React docs also describe `useMemo`, `useCallback`, and `memo` as performance optimizations and recommend using the Profiler when needed.
 
-> **What actually triggered this render?**
+Finally, three questions can help you decide quickly:
 
-Was it the component's own state? A parent re-render? A Context update? Or did you expect `React.memo` to skip the render, only to find that an unstable object or function reference prevented the bailout?
+1. What caused this render?
+2. Which updates or calculations can be avoided?
+3. Is the benefit of avoiding them greater than the cost of caching, comparison, and added complexity?
 
-Once you can distinguish these update paths, React's rendering behavior becomes much easier to reason about.
-
-Ultimately, the goal isn't simply to reduce the number of component renders. It's to avoid unnecessary renders that have a meaningful performance cost without providing any real benefit. That's when `React.memo`, `useMemo`, and `useCallback` become genuinely useful.
+The goal of optimization isn't simply fewer renders. It's avoiding work that is both unnecessary and expensive.
