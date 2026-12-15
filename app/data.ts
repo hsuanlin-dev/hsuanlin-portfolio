@@ -207,11 +207,11 @@ export const EDUCATION: Education[] = [
     icon: '/parsons.png',
     highlights: {
       en: [
-        'Focused on the intersection of design, technology, and human-centered interaction through studio-based projects.',
+        'Explored the intersection of design, technology, and human-centered interaction through studio-based projects.',
         'Selected for the Studying Abroad for Excellent Students Scholarship, sponsored by the Ministry of Education, Taiwan.',
       ],
       zh: [
-        '透過工作室型專案深入探索設計、科技與以人為本互動的交會。',
+        '透過工作室型專案，深入探索設計、科技與以人為本的互動設計之間的交會。',
         '獲教育部優秀學生出國留學獎學金。',
       ],
     },
@@ -228,10 +228,10 @@ export const EDUCATION: Education[] = [
     icon: '/ntpu.jpg',
     highlights: {
       en: [
-        'A significant part of the education involves practical experience through labs and projects, which are designed to enhance problem-solving skills.',
+        'Combined hands-on lab work and project-based learning to develop analytical and problem-solving skills.',
       ],
       zh: [
-        '課程包含大量實驗與專題實作，著重培養問題分析與解決能力。',
+        '課程結合實驗與專題實作，培養問題分析與解決能力。',
       ],
     },
   },
