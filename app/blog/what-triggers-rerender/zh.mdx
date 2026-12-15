@@ -1,724 +1,383 @@
-{/* description: React component 重新 render，不只是因為 props 改變。本文從 State、Parent render 與 Context 三條更新路徑出發，解析 React.memo 的運作方式，以及物件與 function reference 如何影響 memoization，最後釐清什麼情況才真正需要優化。 */}
+{/* description: React component 為什麼會 re-render？本文用一個 Parent／Child 範例拆解四種更新來源：自己的 state、父層傳下新的 props、父層更新但 props 沒變，以及 Context 改變，說明 React.memo 能略過哪些 render、物件與函式的 reference 如何影響 memo 與 Context，最後釐清什麼情況才真正值得優化。 */}
 
 # React re-render 到底是怎麼發生的？從 Props、State、Context 到 React.memo
 
 ## TL;DR
 
-在 React 裡，component 重新 render 並不只有一個原因。自己的 state 更新、父元件重新 render，以及使用中的 Context 改變，都可能讓 component function 再次執行。
+`Child` 會在自己的 state 或所讀取的 Context 改變時 re-render；父層 re-render 時，`Child` 預設也會跟著 re-render，無論傳下的 props 是否改變。`React.memo` 可以略過 props 沒變時由父層帶來的 render，但不會擋住 `Child` 自己的 state 或 Context 更新。
 
-其中最容易誤會的是 props：**props 沒有改變，不代表 Child 就不會 re-render。** 當 Parent 重新 render 時，React 預設會繼續處理它的子元件，即使 Child 收到的 props 與上次完全相同，仍可能再次執行。
+若 props 裡的物件或函式每次 render 都是新的 reference，`React.memo` 仍會判定 props 改變。這時可以考慮用 `useMemo` 或 `useCallback` 穩定 reference。Context 的物件 `value` 也有相同情況。
 
-`React.memo` 的作用，就是在 props 沒有改變時，讓 React 可以跳過因 Parent 更新而產生的不必要 render。
-
-但 `memo` 無法阻止 component 自己的 state 更新，也無法阻止它所使用的 Context 更新。此外，如果傳入的物件或函式每次 render 都產生新的 reference，即使內容相同，也可能讓 `memo` 無法發揮效果。
-
-因此，理解 re-render 的重點不是讓所有 component 都盡量少 render，而是：
-
-> **先釐清這次 render 從哪裡來，再判斷它是否真的需要被優化。**
+理解每次 render 從哪裡來，再判斷是否值得略過，比一味追求 render 次數變少更重要。
 
 ---
 
-## 1. Props 沒變，為什麼 Child 還是 render？
+## 1. 先看地圖：re-render 在流程中的位置
 
-先看一個簡單的例子：
+![Re-render 在流程中的位置](/blog/what-triggers-rerender/rerender-in-workflow-zh.svg)
+
+圖的上半部列出 `Child` 常見的更新來源，最後都可能讓 React 重新執行元件函式。**這裡說的 re-render，是元件函式再次執行，不代表畫面一定重畫。**
+
+下半部則是 re-render 之後的流程：React 根據元件的輸出進行比對，有差異時才更新真實 DOM。瀏覽器之後也可能需要繪製畫面。這幾件事要分開看：
+
+| 術語 | 實際在做什麼 | 一定發生嗎？ |
+| --- | --- | --- |
+| Re-render | 重新執行元件函式，計算新的 UI | 更新來源觸發元件執行時會發生 |
+| DOM 更新 | 把比對後的差異套用到真實 DOM | 有差異時才發生 |
+| 瀏覽器繪製 | 瀏覽器把畫面更新到螢幕 | 視 DOM 更新與瀏覽器排程而定 |
+
+因此，re-render 不代表真實 DOM 一定改變。若比對後沒有差異，畫面可能完全不動。這篇主要討論 re-render 從哪裡來，以及 `React.memo` 能不能略過它；DOM 與瀏覽器繪製的流程，可以回頭看上一篇〈Browser Rendering〉。
+
+---
+
+## 2. `Child` 為什麼會 re-render？先看四種情況
+
+> `Child` 常見的 re-render 情況如下。`props` 改變是父層 re-render 後傳下來的結果；即使 `props` 沒變，`Child` 也預設會跟著父層 re-render。
+
+| # | 情況 | `Child` 為什麼 re-render？ |
+| --- | --- | --- |
+| 1 | `Child` 自己的 state 改變 | 元件自己的 state 更新 |
+| 2 | 父層傳下不同的 props | 父層更新後，傳下新的 props |
+| 3 | 父層更新，但 props 沒變 | 子元件預設仍會跟著父層執行 |
+| 4 | `Child` 讀取的 Context 改變 | Context 通知訂閱它的元件 |
+
+---
+
+## 3. 一個範例說明四種情況
 
 ```jsx
-import { useState } from 'react'
-
-function Child({ name }) {
-  console.log('Child render')
-  return <p>{name}</p>
-}
+const ThemeContext = createContext('light')
 
 function Parent() {
   const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        count: {count}
-      </button>
-
-      <Child name="Joey" />
-    </>
-  )
-}
-```
-
-每按一次按鈕，`count` 都會更新，Parent 因此重新 render。但同時，console 也會再次出現 `Child render`。
-
-奇怪的是，`<Child name="Joey" />` 從頭到尾都沒有改變。上一次的 `name` 是 `'Joey'`，這一次也一樣。
-
-**為什麼 Child 還需要重新 render？**
-
-問題出在一個很常見、卻不夠完整的理解：
-
-> Props 改變，所以 component re-render。
-
-這句話在一般情境下沒有錯，但如果反過來理解成：
-
-> Props 沒變，component 就不會 re-render。
-
-就不正確了。
-
-要理解原因，必須先釐清 React 所說的 render 究竟是什麼。
-
----
-
-## 2. React render 不等於重新繪製畫面
-
-在上一篇 Browser Rendering 的文章裡，我們已經把 React render、DOM mutation 與 browser paint 區分成不同階段。
-
-這裡只需要先掌握一個核心觀念：
-
-> **React render 是重新計算 UI 的過程；對 Function Component 而言，通常會涉及重新執行 component function。**
-
-例如：
-
-```jsx
-function Child({ name }) {
-  console.log('Child render')
-  return <p>{name}</p>
-}
-```
-
-當 React 再次執行 `Child`，會取得新的 UI 描述，再判斷後續是否需要更新 DOM。
-
-但 component function 被執行，不代表 DOM 一定會被修改，更不代表瀏覽器一定會重新 paint。
-
-因此，接下來討論的 re-render，主要是在問：
-
-> 為什麼 React 又需要執行一次這個 component？
-
-而不是：
-
-> 為什麼瀏覽器又重新繪製畫面？
-
-這兩件事相關，但不能畫上等號。
-
----
-
-## 3. State：最直接的 re-render 來源
-
-先從最容易理解的情況開始：
-
-```jsx
-function Counter() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <button onClick={() => setCount(c => c + 1)}>
-      {count}
-    </button>
-  )
-}
-```
-
-當 `setCount` 被呼叫時，React 會收到 state update，並安排這個 component 更新。
-
-流程可以簡化成：
-
-```
-setState
-   ↓
-React schedules update
-   ↓
-Component re-renders
-   ↓
-計算新的 UI
-```
-
-但這裡有個重要細節：**呼叫 state setter，不代表一定會產生有意義的更新。**
-
-例如：
-
-```js
-setCount(0)
-```
-
-如果目前的 `count` 已經是 `0`，React 可以利用 `Object.is` 比較新舊 state，跳過不必要的更新。在部分情況下，React 仍可能呼叫 component function，但會忽略這次 render 的結果。
-
-物件也是相同道理：
-
-```js
-setUser(user)
-```
-
-如果 `user` 仍然是原本的 reference，React 可能判定 state 沒有改變。因此，直接修改 state 物件，再將相同 reference 傳回 setter，可能無法得到預期的更新結果。這也是 React 強調 state 應該保持 immutable 的原因。
-
-簡單來說，**State 更新會讓 React 從持有該 state 的 component 開始處理更新，但相同值可能觸發 bailout。**
-
----
-
-## 4. Parent render：Props 沒變也會重新執行？
-
-回到一開始的例子：
-
-```jsx
-function Parent() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
-      </button>
-
-      <Child name="Joey" />
-    </>
-  )
-}
-```
-
-當 `count` 改變：
-
-```
-count 更新
-   ↓
-Parent re-render
-   ↓
-重新計算 Parent 的 children
-   ↓
-Child 預設也會 re-render
-```
-
-React 執行 Parent 後，會產生新的 UI 描述，其中包含 `<Child name="Joey" />`。對一般沒有 memoization 的 Child 而言，React 預設會繼續執行它，即使這次收到的 props 與上次完全相同。
-
-因此，**Child 是否重新 render，並不是單純由 props 是否改變決定。**
-
-那麼，props 改變到底扮演什麼角色？
-
-```jsx
-function Parent() {
   const [name, setName] = useState('Joey')
-
-  return <Child name={name} />
-}
-```
-
-假設 `name` 從 `'Joey'` 變成 `'Alex'`：
-
-```
-Parent state 更新
-   ↓
-Parent re-render
-   ↓
-產生新的 Child element 與 props
-   ↓
-Child re-render
-```
-
-實務上常簡化成 `Props changed → Child re-renders`，但更精確地說，props 本身並不是像 `setState` 一樣獨立觸發更新排程的機制。
-
-在這個例子裡，真正啟動更新的是 Parent 的 state。Parent 重新執行後，React 才進一步處理 Child。
-
-而且 React 不會預設替每個普通 component 都進行一次 props equality check，因為比較本身也有成本。對簡單的 component 而言，直接執行一次甚至可能更便宜。
-
-所以可以先建立這樣的理解：
-
-> Parent 重新 render 時，React 預設會繼續處理它的子元件；只有符合特定 bailout 條件時，才可能跳過部分 render 工作。
-
-這正是 `React.memo` 要解決的問題。
-
----
-
-## 5. React.memo：如何跳過不必要的 render？
-
-把前面的 Child 改成：
-
-```jsx
-import { memo } from 'react'
-
-const Child = memo(function Child({ name }) {
-  console.log('Child render')
-  return <p>{name}</p>
-})
-```
-
-Parent 保持不變：
-
-```jsx
-function Parent() {
-  const [count, setCount] = useState(0)
+  const [theme, setTheme] = useState('light')
 
   return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
+    <ThemeContext.Provider value={theme}>
+      {/* 情況 3：+1 */}
+      <button onClick={() => setCount(c => c + 1)}>+1</button>
+      {/* 情況 2：換名字 */}
+      <button onClick={() => setName(n => (n === 'Joey' ? 'Alex' : 'Joey'))}>
+        換名字
       </button>
-
-      <Child name="Joey" />
-    </>
+      {/* 情況 4：換主題 */}
+      <button onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))}>
+        換主題
+      </button>
+      <Child name={name} />
+    </ThemeContext.Provider>
   )
 }
-```
 
-現在按下按鈕，`count` 仍然會更新，Parent 也會重新 render。但 React 遇到 memoized Child 時，會比較前後兩次 props。
-
-```
-Parent re-render
-       ↓
-   React.memo
-       ↓
-   Props 相同？
-     /    \
-   是      否
-   ↓       ↓
-  skip   render
-```
-
-預設情況下，`React.memo` 使用 `Object.is` 逐一比較每個 prop。例如：
-
-```jsx
-<Child name="Joey" age={30} />
-```
-
-只要前後兩次的 `name` 與 `age` 都相同，而且沒有其他需要處理的更新，React 就可以跳過 Child 的重新執行。
-
-因此，`memo` 最主要的作用是：
-
-> **當 Parent 重新 render，但 Child 的 props 沒有改變時，避免不必要的 Child render。**
-
-不過，`React.memo` 是效能優化機制，而不是保證 component 永遠不會重新 render 的規則。
-
----
-
-## 6. memo 擋不住 State 與 Context
-
-`React.memo` 主要處理 Parent 更新時的 props 比較，但 component 自己的 state，以及它使用中的 Context，仍然可以讓它重新 render。
-
-### 情況一：Child 自己的 State 改變
-
-```jsx
-const Child = memo(function Child({ name }) {
+function Child({ name }) {
+  const theme = useContext(ThemeContext)
   const [open, setOpen] = useState(false)
 
   console.log('Child render')
 
   return (
-    <>
+    <div className={theme}>
       <p>{name}</p>
-
-      <button onClick={() => setOpen(v => !v)}>
-        Toggle
-      </button>
-
-      {open && <div>Details</div>}
-    </>
-  )
-})
-```
-
-即使 Child 已經被 `memo` 包住，按下 Toggle 按鈕時：
-
-```
-Child state 更新
-   ↓
-Child re-render
-```
-
-這是正常且必要的行為，因為這次更新來自 Child 自己的 state，而不是單純因為 Parent 重新執行。
-
-### 情況二：使用中的 Context 改變
-
-假設有一個 `ThemeContext`：
-
-```jsx
-const ThemeContext = createContext('light')
-
-const Child = memo(function Child() {
-  const theme = useContext(ThemeContext)
-
-  console.log('Child render')
-
-  return <div className={theme}>Hello</div>
-})
-```
-
-App 提供 Context value：
-
-```jsx
-function App() {
-  const [theme, setTheme] = useState('light')
-
-  return (
-    <ThemeContext.Provider value={theme}>
-      <button
-        onClick={() =>
-          setTheme(t =>
-            t === 'light' ? 'dark' : 'light'
-          )
-        }
-      >
-        Change theme
-      </button>
-
-      <Child />
-    </ThemeContext.Provider>
+      {/* 情況 1：Toggle */}
+      <button onClick={() => setOpen(v => !v)}>Toggle</button>
+      {open && <p>Details</p>}
+    </div>
   )
 }
 ```
 
-即使 Child 沒有 props，而且已經使用 `memo`，只要 `ThemeContext` 的 value 改變，Child 仍然需要重新 render。
+`Parent` 是 `Child` 的父層。下文提到「父層 re-render」，指的是 `Parent` 這個元件重新執行。
 
-```
-Context value 改變
-   ↓
-訂閱該 Context 的 Consumer 收到更新
-   ↓
-Child re-render
-```
-
-原因很直接：Child 雖然沒有收到新的 props，但它真正使用的資料 `theme` 已經改變。如果 React 因為 props 相同就跳過更新，畫面反而無法反映最新的 Context value。
-
-另外，React 使用 `Object.is` 比較 Context value。因此，如果 Provider 傳入的是每次 render 都重新建立的物件，即使內容相同，也可能觸發 Consumer 更新。
-
-到這裡，我們已經可以整理出三條主要的 re-render 路徑：
-
-```
-① Component 自己的 State 更新
-② Parent re-render
-③ Component 使用的 Context 更新
-```
-
-其中，`React.memo` 主要能避免的是第二條路徑中不必要的 render。
-
----
-
-## 7. 物件與 Function 為什麼會影響 memo？
-
-現在進一步討論一個常見問題：明明已經使用 `React.memo`，為什麼 Child 還是一直 re-render？
-
-先看這個例子：
-
-```jsx
-const Child = memo(function Child({ config }) {
-  console.log('Child render')
-  return <div>{config.theme}</div>
-})
-
-function Parent() {
-  const [count, setCount] = useState(0)
-
-  const config = {
-    theme: 'dark'
-  }
-
-  return (
-    <>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
-      </button>
-
-      <Child config={config} />
-    </>
-  )
-}
-```
-
-看起來 `config` 永遠都是 `{ theme: 'dark' }`，內容沒有改變，但每次 Parent render，Child 仍然會重新執行。
-
-原因不是 `React.memo` 壞掉，而是 JavaScript 比較物件的方式與原始型別不同。
-
-### 原始型別與 Reference 的比較
-
-對數字、字串等原始型別而言：
-
-```js
-1 === 1           // true
-'dark' === 'dark' // true
-```
-
-但對物件、陣列與函式而言，比較的是 reference：
-
-```js
-const a = { theme: 'dark' }
-const b = { theme: 'dark' }
-
-a === b // false
-
-const f = () => {}
-const g = () => {}
-
-f === g // false
-```
-
-以上例子使用 `===` 示範，對這些值而言，結果與 `Object.is` 相同。即使兩個物件內容完全相同，只要不是同一個 reference，就會被判定為不同。
-
-回到 Parent 的例子：
-
-```js
-const config = {
-  theme: 'dark'
-}
-```
-
-每次 Parent render，這段程式碼都會重新執行，產生新的物件。
-
-```
-第一次 render
-config → Object A
-
-第二次 render
-config → Object B
-
-Object A !== Object B
-```
-
-因此，`memo` 比較 props 時會發現：
-
-```
-previousConfig !== nextConfig
-   ↓
-Props 不同
-   ↓
-Child render
-```
-
-`memo` 並沒有失效，而是物件 reference 確實改變了。
-
-函式也是相同的情況：
-
-```jsx
-<Child onSave={() => save()} />
-```
-
-每次 Parent render，都會建立新的 arrow function。即使函式內容相同，前後兩次的 reference 仍然不同。
-
-### useMemo 與 useCallback
-
-這也是 `useMemo` 與 `useCallback` 可以發揮作用的情境。
-
-假設 `config` 不需要隨著 render 改變：
-
-```js
-const config = useMemo(() => ({
-  theme: 'dark'
-}), [])
-```
-
-如果 callback 依賴 `save`：
-
-```js
-const handleSave = useCallback(() => {
-  save()
-}, [save])
-```
-
-在 dependencies 沒有改變時，React 通常可以重用先前快取的值或函式 reference。兩者的差異是：
-
-* `useMemo`：快取計算結果。
-* `useCallback`：快取函式 reference。
-
-但 dependency array 必須包含計算或 callback 中使用的 reactive values，不能只是為了讓 reference 穩定就全部設成 `[]`。
-
-另外，memoization 本質上是效能優化，不應被視為永久保留 reference 的語意保證。
-
----
-
-## 8. memo、useMemo、useCallback 值得使用嗎？
-
-理解這些工具後，很容易產生另一個想法：
-
-> 既然 reference 改變可能造成不必要的 render，那是不是所有物件都 useMemo，所有函式都 useCallback，所有 component 都 React.memo？
-
-通常沒有必要。原因主要有三個：
-
-1. **Memoization 本身有成本。** React 需要維護快取、比較 dependencies 或 props，這些工作同樣需要資源。
-2. **穩定 reference 不一定能減少 render。** 如果 Child 沒有使用 `memo`，單純讓 props reference 保持穩定，通常無法阻止它跟著 Parent 重新 render。
-3. **過度使用會增加程式碼複雜度。** 如果沒有實際效能問題，到處加入 memoization，可能反而降低可讀性。
-
-例如：
+### 情況 1：`Child` 自己的 state 改變（Toggle）
 
 ```jsx
 function Child({ name }) {
-  return <span>{name}</span>
-}
-```
-
-對這種非常簡單的 component 而言，render 成本可能很低。即使改成：
-
-```jsx
-const Child = memo(function Child({ name }) {
-  return <span>{name}</span>
-})
-```
-
-也不代表一定會更快。因為我們其實是在用一次 props comparison 的成本，換取可能跳過一次 component render 的機會。如果 props 幾乎每次都改變，或 Child 本身非常簡單，效能提升可能相當有限。
-
-一般而言，`React.memo` 比較適合 Parent 經常重新 render、Child 的 render 成本較高，而且 props 大部分時間保持相同的情況。
-
-至於 `useMemo` 與 `useCallback`，除了搭配 memoized Child，也可以用來避免昂貴計算重複執行，或維持特定依賴關係中的 reference 穩定。
-
-另外，使用 React Compiler 的專案，也可能透過編譯器自動處理部分 memoization。
-
-因此，真正可靠的做法是：
-
-> **先找出效能瓶頸，再使用 React DevTools Profiler 等工具確認哪些 render 值得優化，而不是預設所有 component 都需要 memoization。**
-
----
-
-## 9. 完整案例：辨識不同的 re-render 來源
-
-最後用一個例子，把前面的概念串在一起。這次刻意讓 `user` 保持穩定，避免物件 reference 干擾其他更新來源的觀察。
-
-```jsx
-import {
-  createContext,
-  memo,
-  useContext,
-  useState
-} from 'react'
-
-const ThemeContext = createContext('light')
-
-const user = {
-  name: 'Joey'
-}
-
-const UserCard = memo(function UserCard({ user }) {
-  const theme = useContext(ThemeContext)
-  const [expanded, setExpanded] = useState(false)
-
-  console.log('UserCard render')
+  const [open, setOpen] = useState(false)
 
   return (
-    <div className={theme}>
-      <p>{user.name}</p>
-
-      <button onClick={() => setExpanded(v => !v)}>
-        Toggle
-      </button>
-
-      {expanded && <p>Details</p>}
+    <div>
+      <button onClick={() => setOpen(v => !v)}>Toggle</button>
+      {open && <p>Details</p>}
     </div>
   )
-})
+}
+```
 
-function App() {
+按下「Toggle」後：
+
+```
+open state 更新（在 true 和 false 之間切換）
+→ Child re-render
+```
+
+React 會用 `Object.is` 比較新舊 state；值改變時會更新，值相同時通常會略過。更新物件 state 時，應建立新物件而不修改原物件，這種做法稱為 **immutable 更新**：
+
+```jsx
+const [user, setUser] = useState({ name: 'Joey' })
+
+// ❌ 修改原物件：reference 沒變，React 可能略過更新，畫面不會出現新名字
+user.name = 'Roy'
+setUser(user)
+
+// ✅ 建立新物件：reference 改變，React 會更新
+setUser(prev => ({ ...prev, name: 'Roy' }))
+```
+
+### 情況 2：父層更新並傳下新的 props（換名字）
+
+```jsx
+// Parent
+const [name, setName] = useState('Joey')
+
+<button onClick={() => setName(n => (n === 'Joey' ? 'Alex' : 'Joey'))}>
+  換名字
+</button>
+
+<Child name={name} />
+```
+
+按下「換名字」後：
+
+```
+name state 更新
+→ Parent re-render
+→ Parent 傳下新的 name props
+→ Child 收到新 props 並 re-render，顯示新名字
+```
+
+順序很重要：**父層先更新並 re-render，才會把新的 props 傳給 `Child`。** 所以 props 是父層更新後傳下來的結果，不是更新的起點。
+
+### 情況 3：父層更新，但傳下來的 props 沒變（+1）
+
+> **React 的預設行為是：父元件 render 時，子元件也會跟著 render，不會先比對 props。**
+
+```jsx
+// Parent
+const [count, setCount] = useState(0)
+
+<button onClick={() => setCount(c => c + 1)}>+1</button>
+<Child name={name} />
+```
+
+按下「+1」後：
+
+```
+count state 更新
+→ Parent re-render
+→ 傳給 Child 的 name 沒變
+→ Child 預設仍會 re-render
+```
+
+#### 解法：用 `React.memo` 包住子元件
+
+用 `React.memo` 包住 `Child`，並宣告在父層外，避免每次父層 render 時都重新建立：
+
+```jsx
+const Child = React.memo(function Child({ name }) {
+  /* 內容不變 */
+})
+```
+
+父層 re-render 時，`React.memo` 會比較前後的 props：
+
+```
+Parent re-render
+→ 比較 Child 前後的 props
+├─ props 相同 → 略過父層帶來的 render（本例按「+1」時）
+└─ props 不同 → Child re-render
+```
+
+### 情況 4：`Child` 讀取的 Context 改變（換主題）
+
+情況 3 說明了 `React.memo` 能在 props 沒變時略過父層帶來的更新。不過，如果 `Child` 使用 `useContext` 讀取的 Context 改變，`Child` 仍會 re-render。
+
+```jsx
+// Parent
+<ThemeContext.Provider value={theme}>
+  <button onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))}>
+    換主題
+  </button>
+  <Child name={name} />
+</ThemeContext.Provider>
+
+// Child
+const Child = React.memo(function Child({ name }) {
+  const theme = useContext(ThemeContext)
+  // ...
+})
+```
+
+按下「換主題」時，`theme` state 改變，Provider 傳入的 `value` 也跟著改變，因此 `Child` 會收到 Context 更新：
+
+```
+theme state 更新
+→ Parent re-render
+→ Provider 的 value 改變
+→ Child 因 Context 更新而 re-render
+```
+
+即使 `Child` 使用了 `React.memo`，Context 更新仍會讓它 re-render。這和按「+1」不同：如果 `name` 和 Context value 都沒變，`React.memo` 就能略過父層帶來的更新。
+
+#### 把 `theme` 包成物件後，按「+1」會怎樣？
+
+前面的例子直接把字串 `theme` 傳給 Provider。現在改成把它包在物件裡：
+
+```jsx
+// Parent
+<ThemeContext.Provider value={{ theme }}>
+  {/* ... */}
+</ThemeContext.Provider>
+
+// Child
+const { theme } = useContext(ThemeContext)
+```
+
+按「+1」時，`theme` 雖然沒變，但 `Parent` re-render 會重新建立 `{ theme }` 這個物件。物件的 reference 和上一次不同，因此 React 會把 Context 的 `value` 視為改變，並通知讀取這個 Context 的 `Child`。
+
+#### 用 `useMemo` 穩定物件 `value`
+
+可以用 `useMemo` 在 `theme` 沒變時沿用相同的物件 reference：
+
+```jsx
+const value = useMemo(() => ({ theme }), [theme])
+
+<ThemeContext.Provider value={value}>
+  {/* ... */}
+</ThemeContext.Provider>
+```
+
+這樣按「+1」時，`value` reference 不變，就不會因為新物件而觸發 Context 更新；`theme` 改變時，`useMemo` 才會建立新的 `value`，通知 `Child`。
+
+#### `React.memo` 和 `useMemo` 一起用
+
+兩個工具各自處理一種更新：
+
+- `React.memo`：當 `Child` 的 props 沒變時，略過父層更新帶來的 re-render。
+- `useMemo`：當 `theme` 沒變時，讓 Context 的 `value` 維持相同的 reference，避免 Context 通知 `Child`。
+
+所以，按「+1」時，如果 `Child` 的 props 沒變、`theme` 也沒變，兩種更新都能避免：
+
+| 做法 | 按「+1」時 `Child` 會 re-render 嗎？ | 原因 |
+| --- | --- | --- |
+| 不使用兩者 | 會 | 父層更新會讓 `Child` render，新的物件 `value` 也會觸發 Context 更新 |
+| 只用 `React.memo` | 會 | 父層更新被略過，但新的 Context `value` 仍會通知 `Child` |
+| 只用 `useMemo` | 會 | Context `value` 維持不變，但 `Child` 仍會跟著父層 render |
+| 兩者都用 | 不會 | 父層更新被略過，Context `value` 也維持不變 |
+
+使用 `useMemo` 穩定 `value` 後，只要 `theme` 改變，就會產生新的 `value`，`Child` 也會因 Context 更新而 re-render。即使 `Child` 使用了 `React.memo`，仍然會 re-render。
+
+---
+
+## 4. 避免不必要 re-render 的工具
+
+先記住：`React.memo` 包元件、`useMemo` 記回傳值、`useCallback` 記函式 reference。
+
+| 工具 | 用途 |
+| --- | --- |
+| `React.memo` | props 沒變時，略過父層帶來的子元件更新 |
+| `useMemo` | 快取計算結果，或穩定物件、陣列的 reference |
+| `useCallback` | 穩定函式的 reference |
+
+### React 怎麼判斷值有沒有改變？
+
+> React 會用 `Object.is` 比較新舊 state、Context 的 `value`，以及 `useMemo` 與 `useCallback` 的依賴；`React.memo` 預設也是用 `Object.is` 逐一比較每個 prop。
+
+- **字串、數字等原始值**：值相同就視為沒變。
+- **物件、陣列、函式**：比較 reference；即使內容相同，只要是新建立的就視為改變。
+
+```jsx
+Object.is("light", "light")                       // true
+Object.is({ theme: "light" }, { theme: "light" }) // false：是兩個不同物件
+```
+
+回到前面的範例：情況 1 直接修改 `user.name` 後，`user` 仍是同一個物件，`Object.is` 判定為相同，所以 React 可能略過更新；情況 4 的 `value={{ theme }}` 則相反，每次都會建立新物件，即使 `theme` 沒變，`value` 的 reference 仍會改變，Context 也會通知 `Child`。
+
+### `React.memo`
+
+情況 3 已示範 `React.memo` 如何略過父層連帶更新。它是效能優化，不保證元件不 re-render，也會增加 props 比較成本；較適合父層常更新、子元件 render 成本高且 props 大多不變的情況。
+
+### `useMemo` 與 `useCallback`
+
+一般寫法每次 render 都會建立新的物件和函式；改用 `useMemo` 或 `useCallback` 後，依賴沒變時會沿用前一次的 reference。下面延伸前面的 `Parent`／`Child` 範例，並假設 `Child` 已用 `React.memo` 包住：
+
+```jsx
+function Parent() {
   const [count, setCount] = useState(0)
-  const [theme, setTheme] = useState('light')
+  const [name] = useState('Joey')
+
+  // 一般寫法：每次 render 都會建立新的物件和函式
+  // const options = { size: 'lg' }
+  // const handleSave = () => console.log('saved')
+
+  // 加上快取：依賴沒變時沿用上次的 reference
+  const options = useMemo(() => ({ size: 'lg' }), [])
+  const handleSave = useCallback(() => console.log('saved'), [])
 
   return (
-    <ThemeContext.Provider value={theme}>
-      <button onClick={() => setCount(c => c + 1)}>
-        {count}
-      </button>
-
-      <button
-        onClick={() =>
-          setTheme(t =>
-            t === 'light' ? 'dark' : 'light'
-          )
-        }
-      >
-        Theme
-      </button>
-
-      <UserCard user={user} />
-    </ThemeContext.Provider>
+    <>
+      <button onClick={() => setCount(c => c + 1)}>+1</button>
+      <Child
+        name={name}
+        options={options}
+        onSave={handleSave}
+      />
+    </>
   )
 }
 ```
 
-現在分別觀察三種情況。
+`useMemo` 會執行計算函式，並快取它回傳的值；這裡快取的是 `options` 物件。`useCallback` 不會執行 `handleSave`，而是快取函式本身的 reference。依賴沒變時，React 會沿用上次快取；依賴改變時，`useMemo` 會重新計算，`useCallback` 會提供新的函式 reference。
 
-### 情況一：Count 改變
-
-```
-count 更新
-   ↓
-App re-render
-   ↓
-user reference 不變
-   ↓
-Context value 不變
-   ↓
-memo 可以跳過 UserCard render
-```
-
-因為 `user` 定義在 component 外部，不會隨著 App render 重新建立，因此 UserCard 收到的 props reference 沒有改變。
-
-### 情況二：Theme 改變
-
-```
-theme 更新
-   ↓
-Context value 改變
-   ↓
-UserCard 使用 ThemeContext
-   ↓
-UserCard re-render
-```
-
-即使 `user` reference 沒變，`React.memo` 仍然無法阻止 UserCard 更新，因為它讀取的 Context value 已經改變。
-
-### 情況三：UserCard 自己的 Toggle
-
-```
-expanded 更新
-   ↓
-UserCard 自己的 state 改變
-   ↓
-UserCard re-render
-```
-
-這次更新來自 UserCard 自己的 state，與 Parent 的 props 是否相同無關。
-
-### 如果 User Reference 不穩定呢？
-
-現在假設把 `user` 改成在 App 裡建立：
+如果物件不依賴元件內的 props 或 state，也可以直接移到元件外，避免每次 render 都重新建立。
 
 ```jsx
-function App() {
-  const [count, setCount] = useState(0)
+const options = { size: 'lg' }
 
-  const user = {
-    name: 'Joey'
-  }
-
-  // 其他程式碼保持不變
+function Parent() {
+  return <Child options={options} />
 }
 ```
 
-每次 App 因 `count` 更新而重新 render，就會產生新的 `user` 物件。
+另外看依賴陣列：計算或函式中讀取的 props 和 state 都要列入；漏掉依賴可能讓快取結果或函式讀到舊值。以下用獨立的 `price`、`quantity`、`message` 範例示範：
 
-```
-App re-render
-   ↓
-重新建立 user
-   ↓
-user reference 改變
-   ↓
-memo 判斷 props 不同
-   ↓
-UserCard re-render
+```jsx
+const total = useMemo(() => price * quantity, [price, quantity])
+
+const logMessage = useCallback(() => {
+  console.log(message)
+}, [message])
 ```
 
-即使 `user.name` 完全沒有改變，`React.memo` 仍無法跳過這次 render。
-
-這個例子說明：**`memo` 是否能發揮效果，不只取決於 component 是否被包裝，也取決於 props 的 identity 是否穩定。**
+`useMemo` 和 `useCallback` 是效能優化，不是程式正確性的保證；不要依賴 React 一定保留快取。
 
 ---
 
-## 10. 總結：什麼情況才需要優化？
+## 5. 什麼時候該優化？
 
-最後整理幾種常見情況：
+知道這些工具後，很容易想把元件、物件和函式都加上 memoization。不過，快取和比較也有成本，還會增加程式碼的複雜度。如果目前沒有明顯的效能問題，就不一定需要使用。
 
-| 情況 | Component 會 re-render 嗎？ | React.memo 能擋嗎？ |
-| --- | --- | --- |
-| 自己的 State 改變 | 通常會；相同值可能 bailout | 不能阻止必要的 State 更新 |
-| Parent re-render | 普通 Child 預設會跟著 render | Props 相同且沒有其他更新時，可以跳過 |
-| Props 改變 | Child 通常需要重新 render | Props 不同時通常無法跳過 |
-| 使用中的 Context 改變 | Consumer 會更新 | 不能單靠 memo 阻止 |
-| DOM 是否真的改變 | 不一定 | 這是 reconciliation／commit 階段的另一個問題 |
+可以依照以下步驟判斷：
 
-所以，「怎麼避免 re-render」其實不是第一個該問的問題。更重要的是：
+1. **找出更新來源。** 是元件自己的 state、父層更新、props 改變，還是 Context 改變？
+2. **確認更新造成的影響。** 這次 render 是否重做了昂貴的計算，或讓操作變得卡頓？
+3. **先試試簡單的結構調整。** 例如把 state 移近實際使用它的元件，減少不必要的連帶更新。
+4. **問題仍然明顯時，再使用快取工具。** 可以透過 React DevTools Profiler 找出耗時的元件或計算，再選擇合適的工具。
 
-> **這一次 render 究竟從哪裡來？**
+| 發現的問題 | 可以考慮的做法 |
+| --- | --- |
+| 父層更新，但子元件的 props 沒變 | 使用 `React.memo` |
+| 傳給 memo 子元件的物件或陣列每次都是新的 | 使用 `useMemo` 穩定 reference |
+| 傳給 memo 子元件的函式每次都是新的 | 使用 `useCallback` 穩定 reference |
+| Provider 每次 render 都建立新的物件 `value` | 使用 `useMemo` 穩定 `value` |
+| 某段計算耗時，而且依賴值很少改變 | 使用 `useMemo` 快取計算結果 |
 
-是 component 自己的 State 更新？是 Parent 重新 render？是 Context value 改變？還是原本希望透過 `React.memo` 跳過更新，卻因為 object 或 function reference 不穩定，導致 bailout 條件沒有成立？
+如果程式沒有明顯的效能問題，不必急著加入 memoization。若互動確實變慢，先用 Profiler 找出瓶頸，再針對造成延遲的元件或計算進行優化。React 官方也將 `useMemo`、`useCallback` 和 `memo` 定位為效能優化工具，建議在需要時搭配 Profiler 使用。
 
-只要能區分這些更新路徑，React 的 re-render 就不再是一件難以理解的事。
+最後，可以用三個問題快速判斷：
 
-而真正值得優化的，也從來不是單純讓 component 的 render 次數越少越好。我們要避免的，是那些成本明顯、卻沒有帶來實際價值的不必要 render。這也是 `React.memo`、`useMemo` 與 `useCallback` 真正應該發揮作用的地方。
+1. 這次 render 是由什麼引起的？
+2. 哪些更新或計算可以避免？
+3. 避免它帶來的效益，是否大於快取、比較和程式碼複雜度的成本？
+
+優化的目標不是單純減少 render 次數，而是避免不必要且成本高的工作。
