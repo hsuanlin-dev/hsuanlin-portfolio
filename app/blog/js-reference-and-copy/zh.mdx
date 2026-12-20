@@ -724,6 +724,8 @@ const handleSave = useCallback(() => {
 
 **🚨 誤區代價**：幫子元件加了 `memo`，卻每次 render 都傳入新的物件或 function。效能沒有改善，反而多了一次 props 比較的成本。
 
+---
+
 ## 9. 整理：Copy、Mutation 與 Reference
 
 回到開頭的問題：為什麼改了 `copy`，`user` 也跟著變？

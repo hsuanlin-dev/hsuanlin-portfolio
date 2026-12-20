@@ -2,15 +2,15 @@
 
 ## TL;DR
 
-In JavaScript, assigning an object to another variable does **not** copy the object. It only copies the **reference** pointing to that object. The spread operator (`{ ...obj }`, `[...arr]`) creates a new container only at the first level; nested objects and arrays are still shared between the original and the copy. `JSON.parse(JSON.stringify())` can corrupt or lose values such as `Date`, `Map`, and `undefined`. `structuredClone()` is a much more reliable way to perform a deep clone, but even it cannot clone everything.
+In JavaScript, assigning an object to another variable does not copy the object. It only copies the reference pointing to that object. The spread operator (`{ ...obj }`, `[...arr]`) creates a new container only at the first level; nested objects and arrays are still shared between the original and the copy. `JSON.parse(JSON.stringify())` can corrupt or lose values such as `Date`, `Map`, and `undefined`. `structuredClone()` is a more reliable deep clone, but it cannot copy everything either.
 
-React uses `Object.is` to compare new and previous state and props. What matters is whether the **reference changed**, not whether the contents look the same. So the correct way to update React state is not to deep-clone everything. Instead, avoid direct mutation, create new references only along the path that actually changed, and reuse existing references for everything else. Understanding the difference between **same content** and **same reference** is also essential for understanding `React.memo`, `useMemo`, and dependency arrays.
+React uses `Object.is` to compare new and previous state and props. What it checks is whether the reference changed, not whether the contents are the same. So the correct way to update React state is not to deep-clone everything. Instead, avoid direct mutation, create new references only along the path that actually changed, and reuse existing references for everything else. Understanding the difference between "same content" and "same reference" is also a prerequisite for understanding `React.memo`, `useMemo`, and dependency arrays.
 
 ---
 
 ## 1. Why Does Changing copy Also Change user?
 
-Consider a piece of code almost everyone has written at some point:
+First, look at a piece of code almost everyone has written:
 
 ```js
 const user = {
@@ -26,19 +26,19 @@ console.log(user.name) // 'Alex'
 
 We declared two variables and only modified `copy`, yet `user.name` also became `'Alex'`.
 
-This is not a bug. It is simply how JavaScript handles objects: `const copy = user` **never copied an object in the first place.**
+This is not a bug. It is simply how JavaScript handles objects: **`const copy = user` never copied an object in the first place.**
 
 ### Lockers and Claim Tickets
 
-Imagine a train-station locker. You put your luggage inside a locker, and the attendant gives you a claim ticket. When you want to retrieve your luggage later, what you are holding is not the luggage itself — it is the ticket that tells you which locker to open.
+Imagine a train-station locker. You put your luggage inside a locker, and the counter gives you a claim ticket. When you want to retrieve your luggage later, what you are holding is not the luggage itself, but that claim ticket.
 
 There are three characters in this analogy, and they will appear throughout the article:
 
-* **The locker**: the actual object stored in memory.
+* **The locker**: the actual object stored in memory. Everything lives inside it.
 * **The claim ticket**: the reference held by a variable. It tells you which locker to open.
-* **The attendant**: the person responsible for checking whether a locker has changed. How this attendant decides that — and why they sometimes miss changes — will become important once React enters the picture.
+* **The attendant**: the person responsible for checking which lockers have changed. How the attendant decides that — and why they sometimes miss changes — will have to wait until React enters the picture. For now, they stay behind the counter.
 
-With this model, `const copy = user` becomes much clearer: **you are simply photocopying the claim ticket.**
+With this picture in mind, what `const copy = user` does becomes clear: **you are simply photocopying the claim ticket.**
 
 Both tickets contain the same locker number. No matter which ticket you use, you are opening the same locker. So when you set `copy.name = 'Alex'`, you open the locker and replace something inside it. Later, when you use the `user` ticket to open the locker, you naturally see `'Alex'` as well.
 
@@ -54,7 +54,7 @@ Assignment copies the ticket, not the locker.
 
 ### Why Don't Primitives Have This Problem?
 
-Now try the same thing with a number:
+Try the same thing with a number, a string, or a boolean, and the result is different:
 
 ```js
 let a = 1
@@ -65,16 +65,16 @@ b = 2
 console.log(a) // 1
 ```
 
-A useful mental model is:
+Conceptually, you can think of it this way:
 
-* **Primitive values** such as numbers, strings, and booleans are held directly by the variable.
-* **Objects, arrays, and functions** are accessed through references.
+* **Primitive values** (numbers, strings, booleans, and so on) are held directly by the variable.
+* **Objects, arrays, and functions** are held by the variable as a reference pointing to the object.
 
-Strictly speaking, JavaScript assignment always copies the value stored in the variable. The important distinction is that, for objects, the value stored in the variable is itself a reference. This behavior is sometimes described as **call by sharing**: two variables can share access to the same object, and if one variable changes that object, the other sees the change too. **Primitives do not behave this way because primitive values themselves cannot be mutated — what looks like a modification is actually the creation of a new value.**
+Strictly speaking, JavaScript assignment always copies the value stored in the variable. The important distinction is that, for objects, the value stored in the variable is itself a reference. This model is often described as call by sharing. The term is mainly used to describe objects: two variables share the same object, and if one of them modifies its contents, the other sees the change too. **Primitives do not behave this way because primitive values cannot be mutated — any "modification" actually produces a new value — so it is fine to think of the variable as holding the value itself.**
 
 ### Changing What's Inside the Locker vs. Getting a New Ticket
 
-There is another case that is easy to confuse with mutation:
+There is another case that is easy to mix up:
 
 ```js
 let user = { name: 'Joey' }
@@ -85,38 +85,40 @@ copy = { name: 'Alex' }
 console.log(user.name) // 'Joey'
 ```
 
-This time, `user` is completely unaffected. That's because `copy = { ... }` does not open the old locker and modify its contents. Instead, `copy` receives a completely new ticket pointing to a completely new locker.
+This time, `user` is completely unaffected. That's because `copy = { ... }` does not open the old locker and modify its contents. Instead, `copy` switches to a different claim ticket that points to a brand-new locker.
 
-| Code | Locker analogy | What changes? |
+Here is how the two operations differ:
+
+| Code | Locker analogy | Scope of effect |
 | --- | --- | --- |
-| `copy.name = 'Alex'` | Open the locker and change what's inside | Every variable pointing to that locker sees the change |
+| `copy.name = 'Alex'` | Open the locker and change what's inside | Every variable holding that ticket number sees the change |
 | `copy = { ... }` | Get a new claim ticket | Only `copy` changes |
 
-Passing an object into a function works the same way: the function parameter receives a photocopied claim ticket. If the function modifies a property on the object, the caller sees the change. But if the function reassigns the parameter to a completely new object, the caller's reference remains unchanged.
+Passing an object into a function works the same way: the function parameter receives a photocopied claim ticket. If the function modifies a property on the object, the caller's object changes too. But if the function reassigns the parameter to a completely new object, the caller is unaffected.
 
-This difference between **changing the contents** and **changing the reference** will come up repeatedly.
+This difference between "changing the contents" and "changing the reference" will come up repeatedly in the sections that follow.
 
 **🚨 Common Mistake: Treating `=` Like a Backup**
 
 ```js
 const defaultValues = { name: '', email: '' }
 
-const formData = defaultValues // assumed to be a separate copy
+const formData = defaultValues // assumed to be a separate copy of the form data
 formData.name = 'Joey'
 
 // User clicks "Reset"
 resetForm(defaultValues) // defaultValues.name is already 'Joey'
 ```
 
-`formData` and `defaultValues` hold the same claim ticket. So while editing the form, you also modified the supposed default values, and the Reset button no longer has anything to reset to.
+`formData` and `defaultValues` hold the same claim ticket. So while editing the form data, you also polluted the default values, and the Reset button stops working.
 
-The same problem often appears inside helper functions. A function such as `normalize(user)` may directly mutate `user` and return it, silently changing the caller's original object. These bugs are especially difficult to debug because the mutation may happen in one part of the application while the symptoms appear much later somewhere completely unrelated.
+The same problem often appears inside functions. A function such as `normalize(user)` may directly mutate its parameter and return it, silently changing the caller's original data. These bugs usually don't fail at the moment of mutation. They surface much later, somewhere that looks completely unrelated, which makes them very hard to track down.
 
 ---
 
 ## 2. What Does a Shallow Copy Actually Copy?
 
-Once people discover that `=` does not copy an object, the next thing they often try is the spread operator:
+Since `=` doesn't copy an object, many people switch to spread next:
 
 ```js
 const user = {
@@ -132,12 +134,17 @@ copy === user                 // false
 copy.address === user.address // true
 ```
 
-The first comparison returns `false`, which means the outer object really is new. But the second comparison returns `true` — `address` is still the exact same object. That is the core idea behind a **shallow copy**.
+The two comparisons give different results:
 
-Using the locker analogy, `{ ...user }` **creates a new locker and copies everything from the old locker into it**:
+* `copy === user` is `false`: the outer object really is new.
+* `copy.address === user.address` is `true`: the `address` inside is still the exact same object.
 
-* `name` is a string, so it goes straight into the new locker.
-* `address` is another object — a second locker. The outer object does not contain that second locker itself, only its claim ticket. So when the outer object is copied, the claim ticket is copied too.
+That is the core idea behind a shallow copy: **only the outermost level is new; any objects inside it are still shared between the original and the copy.**
+
+Using the locker analogy, `{ ...user }` **opens a new locker and moves the contents of the old locker into it, item by item**:
+
+* `name` is a string, so its value goes straight into the new locker.
+* `address` is itself another locker, and the old locker only holds its claim ticket. So what gets moved is just a photocopy of that ticket — and both tickets open the same locker.
 
 ```
 user ──→ {
@@ -152,16 +159,18 @@ copy ──→ {              │
          }
 ```
 
-That is why these two operations behave differently:
+That is why changing the first level and changing a nested level behave differently:
 
 ```js
 copy.name = 'Alex'          // Only copy changes; user.name is still 'Joey'
 copy.address.city = 'Tokyo' // user.address.city also becomes 'Tokyo'
 ```
 
-Arrays behave the same way: `[...arr]` creates a new outer array, but any objects inside it are still shared. `Object.assign({}, obj)`, `arr.slice()`, and `Array.from(arr)` are also shallow-copy operations.
+`name` exists separately in each object, so changing one side doesn't affect the other. `address` is a single object shared by both sides, so a change made through either one is visible from the other.
 
-The deeper the structure becomes, the easier it is to forget this:
+### The Result Is the Same No Matter How Many Levels
+
+The example above has only two levels. Here it is with three:
 
 ```js
 const state = {
@@ -177,24 +186,35 @@ nextState.user === state.user                 // true
 nextState.user.profile === state.user.profile // true
 ```
 
-Spread only replaces the outermost locker. Everything below it still points to the original lockers.
+Only the outermost `nextState` is a new object; both `user` and `profile` are still the originals. In other words, **no matter how many levels the data has, spread only replaces the outermost level. Every level below it is still the original locker.**
 
-One additional detail: object spread copies only an object's own enumerable properties and does not preserve the prototype. So if you spread a class instance with `{ ...instance }`, you get a plain object without the original prototype methods. Getters are also evaluated during the copy, and their returned values are copied as ordinary properties.
+This rule is not specific to spread. `Object.assign({}, obj)`, `arr.slice()`, and `Array.from(arr)` are also shallow copies. Arrays work the same way: `[...arr]` creates only a new outer array, and the objects inside it are still shared.
 
-**🚨 Common Mistake: Assuming "Spread First, Then Modify" Is Always Safe**
+### Side Note: Another Limitation of Spread
+
+Besides copying only one level, spread has another characteristic that has nothing to do with depth: it copies only an object's own enumerable properties and does not preserve the prototype. So if you spread a class instance with `{ ...instance }`, you get a plain object without the original methods. Getters are also evaluated first, and their returned values are copied as ordinary properties.
+
+**🚨 Common Mistake: Assuming "Spread First, Then Modify" Is a Safe Draft**
+
+A common pattern on a settings page: when the page opens, copy the settings into a draft. The user edits the draft; clicking **Save** applies it, while clicking **Cancel** throws the draft away and leaves the original settings untouched.
 
 ```js
-const draft = { ...settings }
-draft.notifications.email = false
+const settings = { notifications: { email: true } }
+
+const draft = { ...settings }     // make a copy as a draft
+draft.notifications.email = false // the user turns off email notifications in the draft
+
+// The user clicks "Cancel" and the draft is discarded, so settings should still be true
+console.log(settings.notifications.email) // false ❌
 ```
 
-The user clicks **Cancel**, expecting the original settings to remain unchanged. But `settings.notifications.email` has already been changed. The draft only isolated the first level — the nested data was shared the entire time.
+`draft` and `settings` really are two different objects, but their `notifications` is the same one. Changing `draft.notifications.email` changes the data in `settings`, and Cancel can't undo it.
 
 ---
 
 ## 3. Why Does React State Care About References?
 
-Now the locker attendant finally becomes important. Consider this common mistake — a page with a name and a counter:
+Now the attendant finally takes the stage. Consider this common mistake — a page with a name and a counter:
 
 ```jsx
 function Profile() {
@@ -203,7 +223,7 @@ function Profile() {
 
   function rename() {
     user.name = 'Alex' // ❌ Direct mutation
-    setUser(user)      // Same object reference
+    setUser(user)      // Hands back the same object
   }
 
   return (
@@ -217,15 +237,15 @@ function Profile() {
 }
 ```
 
-When `setUser` is called, React compares the previous state and the next state using `Object.is`. Here, you pass the exact same object back to React. The comparison says the value is the same, so React skips the update.
+When `setUser` is called, React compares the previous state and the next state using `Object.is`. Here, you pass the exact same object back to React. The comparison says the value is the same, so React may skip the update.
 
 Back to the analogy: **React's attendant does not open the locker to inspect its contents — they only compare the claim tickets.** You secretly changed something inside the locker but handed back the exact same ticket. From the attendant's perspective, nothing changed.
 
-React works this way for a reason. Comparing two references is constant-time work, but determining whether two entire object trees contain exactly the same data could require recursively walking through every property — and the larger the data, the more expensive that becomes. In exchange, developers have to follow one important rule: **if something changed, give React a new reference.**
+React works this way for a reason. Comparing two references takes a single step, but determining whether two entire object trees contain exactly the same data requires walking through every level — and the larger the data, the more expensive that becomes. Judging by reference makes change detection fast and predictable. In exchange, developers have to follow one rule: **if something changed, give React a new reference.**
 
 ### The UI May Update at an Unexpected Time
 
-The problem is not merely that the UI "doesn't update." Try these operations in sequence:
+The problem with this code is not merely that the UI "doesn't update." Try these operations in sequence:
 
 | Step | Action | `user.name` inside the object | UI |
 | --- | --- | --- | --- |
@@ -233,39 +253,11 @@ The problem is not merely that the UI "doesn't update." Try these operations in 
 | 1 | Click **Rename** | Alex | Name: Joey, Count: 0 |
 | 2 | Click **+1** | Alex | Name: Alex, Count: 1 |
 
-When you click **Rename**, the object itself actually changes — React simply does not re-render. Later, when `count` changes, React renders the component for an unrelated reason. At that point, the component reads the already-mutated `user` object and suddenly displays `'Alex'`.
+When you click **Rename**, `user.name` has already become `'Alex'` in memory. But React sees that `setUser` received the same object, skips the update, and does not re-run the component, so the UI stays on `'Joey'`.
 
-So the behavior becomes: **click Rename and nothing happens; click +1 and the name suddenly changes.** It's like a swapped item going unnoticed until the attendant opens the locker for some other reason. The mutation happened much earlier than the visible symptom, which makes this type of bug much harder to diagnose than a simple failed update.
+When you click **+1**, `count` is a new value, so React re-runs `Profile`. The component reads `user.name` again, gets the secretly modified `'Alex'`, and the name updates along with the count.
 
-### "Skipping the Update" Does Not Necessarily Mean the Component Never Runs
-
-Suppose we add logging to `Profile` and render a child component:
-
-```jsx
-function Profile() {
-  console.log('Profile executed')
-  // ...same as above
-  return (
-    <div>
-      {/* ... */}
-      <Child />
-    </div>
-  )
-}
-
-function Child() {
-  console.log('Child executed')
-  return <p>Child component</p>
-}
-```
-
-After clicking **Rename**, the console may sometimes show:
-
-```
-Profile executed
-```
-
-without `Child executed`, and without any visible UI update. React may invoke the component function before determining that the state is unchanged and bailing out of the rest of the update. This is expected behavior, not a bug. So the most accurate statement is: passing the same reference back allows React to **skip the update**, but it **does not guarantee that the component function will never be invoked**.
+Put simply: **the UI only re-reads data when it renders.** It's like a swapped item going unnoticed until the attendant opens the locker for some other reason. The cause (Rename) and the symptom (the name changing only after +1) don't line up in time, which makes this much harder to debug than a simple failed update.
 
 ### The Correct Approach
 
@@ -275,17 +267,17 @@ Create a new object:
 setUser({ ...user, name: 'Alex' })
 ```
 
-A new object means a new locker and a new claim ticket. React compares the references and immediately sees that something changed.
+A new object means a new locker and a new claim ticket. The attendant compares the tickets and immediately sees that something changed.
 
-> Mutation changes the original object; an immutable update creates a new reference.
+> Mutation changes the contents of the original object; an immutable update creates a new reference.
 
-**🚨 Common Mistake**: Directly mutating a state object and then calling its setter can cause the UI to remain stale — or suddenly update later when some unrelated state causes a render. The location of the bug and the location of the symptom are different, which makes the behavior appear random.
+**🚨 Common Mistake**: Directly mutating a state object and then calling its setter can cause the UI to remain stale — or suddenly update after some unrelated action. The location of the bug and the location of the symptom are different, which makes the behavior appear random.
 
 ---
 
 ## 4. How Should Nested State Be Updated?
 
-After learning to spread the outer object, it is easy to write code like this:
+As Section 2 showed, `{ ...user }` only replaces the outermost level; `address` is still shared between the original and the copy. Carry the same pattern into React, and you end up with this problematic code:
 
 ```js
 const [user, setUser] = useState({
@@ -296,13 +288,31 @@ const [user, setUser] = useState({
 function moveToTokyo() {
   const nextUser = { ...user }
   nextUser.address.city = 'Tokyo'
+  // ❌ user.address.city: 'Taipei' → 'Tokyo' (the original state was modified)
   setUser(nextUser)
 }
 ```
 
-Interestingly, **the UI may actually update**. Because `nextUser !== user`, the attendant sees a new claim ticket and React re-renders normally. That is exactly why this bug can remain hidden for so long: the code appears to work.
+`user` and `nextUser` are two different objects, but their `address` points to the same one. Changing `city` through `nextUser` means `user` now sees `'Tokyo'` too.
 
-The real problem is that `nextUser.address === user.address`. You created a new outer locker, but then opened the old `address` locker and modified it. Anything watching only the `address` reference cannot detect the change:
+```
+user     ──→ {
+               name: 'Joey',
+               address ─────┐
+             }              ↓
+                     { city: 'Tokyo' }  ← was 'Taipei', now overwritten
+                            ↑
+nextUser ──→ {              │
+               name: 'Joey',│
+               address ─────┘
+             }
+```
+
+### The UI Updates, but the Problem Hides Elsewhere
+
+**The UI for this code actually updates.** Because `nextUser !== user`, the attendant sees a new claim ticket and React re-renders normally. That is exactly why this bug hides so well: it looks like it works.
+
+But `nextUser.address` is still the original object: you created a new outer locker, then opened the old `address` locker and changed what's inside. Anything watching only the `address` ticket sees the same number and detects no change:
 
 ```jsx
 const AddressCard = memo(function AddressCard({ address }) {
@@ -318,16 +328,18 @@ useEffect(() => {
 // The dependency didn't change, so the effect doesn't run
 ```
 
-There is another problem too: you mutated the previous state. If you stored the previous state for an undo feature, you may discover that the previous state's city has also become `'Tokyo'`.
+There is another problem too: the previous state was modified. If you stored the previous state for an undo feature, you will find that the previous state's city is also `'Tokyo'`.
 
-The correct approach is to create new objects along every level of the path that changed:
+### The Correct Approach
+
+Create a new object at every level along the path that changed:
 
 ```js
 setUser({
-  ...user,
-  address: {
-    ...user.address,
-    city: 'Tokyo'
+  ...user,             // new user object; name reuses the original value
+  address: {           // new address object (a new locker)
+    ...user.address,   // properties in address that aren't changing reuse the original values
+    city: 'Tokyo'      // only city gets a new value
   }
 })
 ```
@@ -336,43 +348,128 @@ After the update, here's what's new and what's still shared:
 
 ```
 user (new)
- ├─ name          ← reused
+ ├─ name        ← reused
  └─ address (new)
      └─ city: 'Tokyo'
 ```
 
-Now `address` also has a new reference, so both `AddressCard` and the effect can correctly detect the change.
+`address` now has a new locker, so both `AddressCard` and the effect can detect the change.
 
-When state becomes more than two or three levels deep, repeatedly spreading every level becomes verbose and easy to get wrong. Two common solutions are **flattening the state structure**, which React's documentation recommends, or using a library such as **Immer**, which lets you write mutation-like syntax while internally producing immutable updates.
+When state becomes more than two or three levels deep, spreading every level becomes verbose and easy to get wrong. Two directions are worth considering: "flattening the state structure," which React's documentation recommends, or a tool such as Immer, which lets you write mutation-style syntax while actually producing immutable updates.
 
-**🚨 Common Mistake**: Spreading only the outer object while mutating a nested one. The main component may update correctly while memoized children fail to update, effects watching nested references fail to run, and undo history becomes corrupted — and all of those failures can appear far away from the line that actually caused the mutation.
+**🚨 Common Mistake**: Spreading only the outer object and then calling the setter. The UI looks perfectly fine, while the breakage hides elsewhere — far away from the line that actually caused it.
 
 ---
 
 ## 5. Arrays Have the Same Problem
 
-A common use case for array state is a list — for example, toggling a todo item:
+The most common use case for array state is a list. For example, a todo list:
 
 ```js
-// ❌ The outer array is new, but next[index] is still the original object
+const todos = [
+  { id: 1, text: 'Buy milk', done: false },      // object A
+  { id: 2, text: 'Write article', done: false }, // object B
+]
+```
+
+The user checks the first item, and we want to toggle `done` from `false` to `true`. Here is a common mistake:
+
+```js
 const next = [...todos]
-next[index].done = !next[index].done
+next[0].done = !next[0].done
+// ❌ next[0] and todos[0] are the same object A
+// object A's done: false → true
+// so the old todos[0].done also becomes true (the original state was modified)
 setTodos(next)
 ```
 
-This is exactly the same trap as the previous section. The new array is a new locker arrangement, but each slot still contains the claim ticket for the original todo object. So modifying `next[index].done` also modifies the original todo. If `TodoItem` uses `memo`, the `todo` reference it receives is unchanged, so it may skip rendering.
+This is the same trap as the previous section. First, look at what the two arrays look like after `const next = [...todos]`:
 
-The correct approach is to use `map` and replace only the item that changed:
-
-```js
-setTodos(todos.map(todo =>
-  todo.id === id ? { ...todo, done: !todo.done } : todo
-))
+```
+todos ──► array ①  [ → A , → B ]
+                      ↑     ↑
+next  ──► array ②  [ → A , → B ]
 ```
 
-The modified item gets a new locker; every unchanged item keeps its original claim ticket.
+Array ① and array ② are two different arrays, but each slot points to **the same object A and the same object B**. `[...todos]` only copied the outer arrangement; it did not copy the todo objects inside. It's like getting a brand-new locker where every compartment still holds the old claim tickets.
 
-Another thing to remember is that **some array methods mutate the array itself**:
+So when `next[0].done` is toggled to `true`, what actually changes is object A itself. The old `todos` changes along with it — which means the original state was secretly mutated.
+
+Next, `setTodos(next)` runs. React sees a new array, the list re-renders, and on the surface nothing looks wrong. The real problem is in each row's component. Suppose the list is rendered like this, with `TodoItem` wrapped in `memo`:
+
+```jsx
+const TodoItem = memo(function TodoItem({ todo }) {
+  // shows ✅ when done is true, ⬜ when done is false
+  return <li>{todo.done ? '✅' : '⬜'} {todo.text}</li>
+})
+
+function TodoList({ todos }) {
+  return (
+    <ul>
+      {todos.map(todo => <TodoItem key={todo.id} todo={todo} />)}
+    </ul>
+  )
+}
+```
+
+`memo` works like this: if the references of the props passed in are the same as last time, skip this render. After the update, here is what happens:
+
+1. `TodoList` receives the new array, re-renders, and passes each todo to `TodoItem`.
+2. The first row receives object A as `todo`. Last time, it also received object A — **the same reference**.
+3. `memo` decides "nothing changed" and skips rendering this row.
+4. Object A's `done` is already `true` (it should show ✅), but this row never re-ran, so the UI still shows ⬜.
+
+`memo` only compares references; it doesn't look at contents. The contents changed but the reference didn't, so the attendant treats it as nothing happened.
+
+### The Correct Approach
+
+Use `map` and replace only the item that changed:
+
+```js
+function toggleTodo(id) {      // id: the id of the item the user clicked
+  setTodos(todos.map(todo =>   // todos is the whole array; todo is the single item map hands you each round
+    todo.id === id
+      ? { ...todo, done: !todo.done }   // the item to change: copy it into a new object and flip done
+      : todo                            // not it: leave it untouched and reuse the same object
+  ))
+}
+```
+
+`map` hands you each item in the array in turn, runs the check above once per round, and collects each round's return value into a new array. If the user clicked the first item (`id` is 1), the process looks like this:
+
+| Round | `todo` this round | `todo.id === id` | Returns |
+| --- | --- | --- | --- |
+| Round 1 | Object A (`id: 1`) | `1 === 1`, true | New object A', with `done` set to `true` |
+| Round 2 | Object B (`id: 2`) | `2 === 1`, false | The original object B, not copied |
+
+The line `{ ...todo, done: !todo.done }` does two things: `...todo` first copies all of this item's properties, then `done: !todo.done` flips `done`. Properties written later override earlier ones, so `done` gets the new value while the other properties (`id`, `text`) stay the same.
+
+The old and new arrays look like this:
+
+```
+old todos ──► [ → A   ,  → B ]
+                 │        │
+                 ▼        │
+           object A (old) │
+           done: false    │
+                          ▼
+                   object B (reused)  ← shared by the old and new arrays
+                   done: false
+                          ▲
+                          │
+new array ──► [ → A'  ,  → B ]
+                 │
+                 ▼
+          object A' (new)  ← a brand-new object
+          done: true
+```
+
+* **First slot (the modified item)**: the new array points to the brand-new object A', and the old A is left untouched. `memo` sees a different reference and re-renders.
+* **Second slot (the unchanged item)**: both arrays point to the same object B. Since it wasn't modified, there's no need to copy it. `memo` decides nothing changed and skips the render, so performance is preserved too.
+
+In short: whichever item you change needs a new reference. Replacing only the outer array is not enough.
+
+### Some Array Methods Mutate the Array Itself
 
 | Mutates the original array | Returns a new array |
 | --- | --- |
@@ -383,27 +480,27 @@ Another thing to remember is that **some array methods mutate the array itself**
 
 `toSorted`, `toReversed`, `toSpliced`, and `with` were added in ES2023 and are supported by modern browsers. If you need to support older environments, check compatibility first.
 
-Writing `todos.sort()` directly during render mutates the state array. Use `[...todos].sort()` or `todos.toSorted()` instead. Sorting only changes the order of the array and does not modify the objects inside it, so a shallow copy is sufficient here.
+Writing `todos.sort()` directly during render mutates the state itself. Use `[...todos].sort()` or `todos.toSorted()` instead. Sorting only changes the order of the new array and does not modify the objects inside it, so a shallow copy is sufficient here.
 
-**🚨 Common Mistake**: Spreading with `[...todos]` and then mutating an item inside it, or calling `sort` or `reverse` directly on state. Typical symptoms include list items getting out of sync or ordering changes mysteriously "sticking" to the original data.
+**🚨 Common Mistake**: Spreading with `[...todos]` and then mutating an item's property, or calling `sort` or `reverse` directly on state. Typical symptoms include list items getting out of sync or ordering mysteriously "sticking" to the original data.
 
 ---
 
-## 6. Deep Cloning Is Not a React Silver Bullet
+## 6. Why Not Just Copy Everything Every Time?
 
-After everything above, it is natural to think: "Why not just deep-clone the entire state every time?"
+After the previous sections, it is natural to think: if a shallow copy only copies one level, why not copy every level — copy the whole thing on every update — and stop worrying? Copying every level like this is called a **deep clone**.
 
-That solves one problem by creating another. A deep clone replaces **every level and every object** with a new reference. From the attendant's perspective, the entire locker room has been replaced:
+That swings to the opposite extreme. A deep clone replaces **every level and every object** with a new reference. To an attendant who only checks tickets, the entire locker room has been replaced:
 
-* Every memoized child receiving those objects sees new props.
-* Every effect depending on an object reference sees a changed dependency.
-* The entire object tree must be copied on every update, and the larger the state, the slower it gets.
+* Every `memo` child re-renders, because every prop is new.
+* Every effect that uses an object as a dependency runs again.
+* The entire data tree must be copied on every update, and the larger the data, the slower it gets.
 
-In other words, a deep clone creates objects with the same contents but different references — precisely the situation React's change detection is worst at handling.
+In other words, a deep clone produces objects with the same contents but different references — exactly the situation a reference-checking React is most likely to misjudge.
 
-What React state actually needs is this:
+What React state needs is not a full copy, but this:
 
-> **Create new references only along the path that changed.**
+> **Create new references along the path that changed.**
 
 ```
 state (new)
@@ -414,19 +511,21 @@ state (new)
  └─ todos      ← reuse existing reference
 ```
 
-Only the branch containing the change gets new lockers; everything that did not change keeps its old claim ticket. React can tell exactly which parts changed, while unchanged children can safely skip rendering. This technique is called **structural sharing**, and libraries such as Immer and Redux Toolkit are built around it.
+Only the branch containing the change gets new lockers; everything that didn't change keeps its old claim ticket. The attendant can tell exactly which parts changed, and unchanged children can safely skip rendering. This technique is called **structural sharing**, and Immer and Redux Toolkit are both built around it.
 
-**🚨 Common Mistake**: Using deep cloning as a substitute for proper immutable updates. The data may be logically correct, but `memo` stops working, effects retrigger unnecessarily, and large state trees are fully copied on every update.
+**🚨 Common Mistake**: Using deep cloning as a substitute for immutable updates. The logic may be correct, but `memo` stops working everywhere, effects fire repeatedly, and large state pays the cost of a full copy on every update.
 
 ---
 
-## 7. JSON Cloning vs. structuredClone
+## 7. Common Ways to Deep Clone
 
-Deep cloning still has legitimate use cases outside ordinary React state updates — for example, completely isolating an editable draft from its original object, or creating independent test data. In those cases, choosing the right tool matters.
+Outside of React state updates, deep cloning still has its uses. Take the settings-page draft: the user edits a copied draft, and when they click **Cancel**, the original settings must be completely unaffected — that requires every level to be isolated. Preparing test data often calls for this kind of copy too.
+
+Common deep-clone approaches in JavaScript include `JSON.parse(JSON.stringify())`, `structuredClone()`, and lodash's `_.cloneDeep`. All of them create new objects from the first level down to the deepest one, but they differ in which data types they can copy, and picking the wrong one causes problems.
 
 ### JSON.parse(JSON.stringify())
 
-This is probably the first solution many developers learn. Using the locker analogy, it is like **writing down everything inside the locker on a text inventory, then buying everything again from that inventory**. The inventory can only represent JSON-compatible data, so anything it cannot represent disappears or changes form:
+This is the approach many people think of first, but it behaves like **writing down everything inside the locker on a text inventory, then buying everything again from that inventory**. The inventory can only hold text, so anything that can't be written down disappears or changes form:
 
 ```js
 const original = {
@@ -438,142 +537,214 @@ const original = {
 }
 
 const copy = JSON.parse(JSON.stringify(original))
+// copy becomes:
 // {
-//   createdAt: '2026-10-02T00:00:00.000Z', ← Date becomes a string
-//   tags: {},                              ← Set becomes an empty object
-//   scores: [null, null, null]             ← special values become null
+//   createdAt: '2026-10-02T00:00:00.000Z',   ← Date becomes a string
+//   tags: {},                                ← Set becomes an empty object
+//   scores: [null, null, null]               ← special values in the array become null
 // }
-// note and format disappear entirely
+// note and format disappear entirely (undefined and functions in objects are omitted)
 ```
+
+As a table:
 
 | Original value | Result |
 | --- | --- |
-| `undefined`, function | Removed from objects; becomes `null` inside arrays |
+| `undefined`, function | Omitted in objects; becomes `null` in arrays |
 | `Date` | Becomes an ISO string |
 | `Map`, `Set` | Becomes `{}` |
 | `NaN`, `Infinity` | Becomes `null` |
 | Circular reference, `BigInt` | Throws `TypeError` |
 
-None of this is a bug. JSON is a data interchange format — it was never designed to be a universal object-cloning mechanism.
+None of this is a bug. JSON is a data interchange format; it was never designed for general-purpose object copying.
 
 ### structuredClone()
 
-`structuredClone()` is a built-in deep-cloning API available in browsers and Node.js 17+. It supports `Date`, `Map`, `Set`, `RegExp`, typed arrays, and circular references:
+`structuredClone()` is a built-in deep clone available in browsers and Node.js (version 17 and later). It supports `Date`, `Map`, `Set`, `RegExp`, and typed arrays, and it handles circular references correctly. Here is the data from above with `format()` removed:
 
 ```js
-const copy = structuredClone(original)
+const data = {
+  createdAt: new Date('2026-10-02'),
+  tags: new Set(['js', 'react']),
+  note: undefined,
+  scores: [undefined, NaN, Infinity]
+}
 
-copy.createdAt instanceof Date // true
-copy.tags instanceof Set       // true
+const copy = structuredClone(data)
+
+copy.createdAt instanceof Date // true, still a Date
+copy.tags instanceof Set       // true, still a Set
+copy.scores                    // [undefined, NaN, Infinity], special values preserved too
 ```
 
-It is more like **hiring a professional moving company to duplicate the entire locker**. But even professional movers have restrictions — some things they won't move, and others lose some of their original behavior:
+It is more like **hiring a professional moving company to duplicate the entire locker**. But there are things the movers won't take, and things that change on the way:
 
-* **Functions**: throw `DataCloneError`. So the `original` example above would actually fail because it contains `format()` — you'd need to remove the method first.
+* **Functions**: throw `DataCloneError`. That's why `format()` was removed above — passing the original `original` straight to `structuredClone` would fail.
 * **DOM nodes**: also throw `DataCloneError`.
-* **Class instances**: lose their prototype and become ordinary objects, so their methods are gone.
-* **Getters and setters**: property descriptors are not preserved.
+* **Class instances**: lose their prototype and become plain objects, so their methods are gone (the same as spread in Section 2).
+* **Getters / setters**: not preserved. Getters are evaluated first, and their values are copied as ordinary properties.
 
-So `structuredClone()` is a significantly better deep clone than the JSON technique — but only for the types it supports.
+So `structuredClone` is a more reliable deep clone than JSON, but only within the range of types it supports. If your data contains functions or class instances, check whether they will fail or be dropped before copying.
 
-> Being able to deep-clone something does not mean every React state update should use a deep clone.
+### lodash's `_.cloneDeep`
 
-**🚨 Common Mistake**: If you clone an object containing a `Date` using JSON, calling `copy.createdAt.getTime()` later fails with `getTime is not a function`, because `createdAt` is now a string. Switching to `structuredClone()` solves that — but if the object contains a function, cloning fails immediately with `DataCloneError`.
+If your data contains class instances, or the project already uses lodash, you can use `_.cloneDeep` (install it first: `npm install lodash`):
+
+```js
+import _ from 'lodash'
+
+const copy = _.cloneDeep(original) // the original from the first example, including format()
+
+copy.createdAt instanceof Date  // true
+copy.tags instanceof Set        // true
+copy.format === original.format // true; the function isn't copied, both sides share the same one
+```
+
+Compared with `structuredClone`:
+
+* **Functions**: no error is thrown, but they aren't copied either; the old and new objects share the same function.
+* **Class instances**: the prototype is preserved, so the methods are still there.
+* **Cost**: an extra package dependency. If your data contains neither of these, `structuredClone` is enough.
+
+**🚨 Common Mistake: Using the Wrong Tool, with Errors That Surface Much Later**
+
+```js
+const order = { createdAt: new Date('2026-10-02') }
+
+const copy = JSON.parse(JSON.stringify(order))
+copy.createdAt.getTime()
+// ❌ getTime is not a function
+// createdAt is now the string '2026-10-02T00:00:00.000Z', no longer a Date
+```
+
+Switching to `structuredClone` without noticing that the object contains a method will throw `DataCloneError` at runtime instead.
+
+### Summary
+
+| Method | Strengths | Limitations |
+| --- | --- | --- |
+| ⭐ `structuredClone()` | Native; supports Date / Map / Set / circular references | Can't copy functions or DOM nodes (throws); class instances lose their prototype |
+| `JSON.parse(JSON.stringify())` | Best compatibility | Loses functions, Symbols, and `undefined`; Date / Map / Set are distorted; circular references throw |
+| lodash `_.cloneDeep` | Full-featured | Requires an extra package |
 
 ---
 
-## 8. Reference Equality and React Performance
+## 8. References Affect More Than State: memo and Effects
 
-References do more than determine whether state updates are detected. They also determine whether React can skip unnecessary renders.
+The most common situation: you wrapped a child component in `memo`, yet it still re-renders every time. The cause is references.
+
+### A New Object on Every Render
 
 ```jsx
 const Child = memo(function Child({ config }) {
-  // ...
+  return <p>Theme: {config.theme}</p>
 })
 
 function Parent() {
   const [count, setCount] = useState(0)
-  const config = { theme: 'dark' }
+  const config = { theme: 'dark' } // runs again on every render, creating a new object
 
-  return <Child config={config} />
+  return (
+    <div>
+      <button onClick={() => setCount(count + 1)}>+1</button>
+      <Child config={config} />
+    </div>
+  )
 }
 ```
 
-`memo` compares previous and next props using `Object.is`. The problem is that every time `Parent` renders, `const config = { theme: 'dark' }` runs again and creates a brand-new object:
+`memo` works like this: if the props passed in are the same as last time, skip this render. It compares new and old props one by one using `Object.is` — in other words, it compares references.
+
+After clicking **+1**, `Parent` re-renders, and `const config = { theme: 'dark' }` runs again:
 
 ```js
-previousConfig !== nextConfig // same contents, different reference
+// config on the first render:  { theme: 'dark' }  ← object ①
+// config after clicking +1:    { theme: 'dark' }  ← object ②
+// Same contents, but ① !== ②: different references
 ```
 
-It's like **opening a brand-new locker every time and putting the exact same contents inside it**. The attendant only checks the ticket, so every time they conclude: something changed. As a result, changing `count` also causes `Child` to render, and `memo` becomes effectively useless.
+It's like **opening a brand-new locker every time and putting the exact same contents inside**. The attendant only checks tickets, so every time they conclude "something changed," `Child` re-renders, and `memo` becomes useless.
 
-There are three common solutions:
+There are three common fixes:
 
 ```jsx
-// 1. When the value is static, move it outside the component
+// 1. Static content: move it outside the component so it's created only once
 const config = { theme: 'dark' }
 
-// 2. When it depends on other values, keep the reference with useMemo
+// 2. Content that depends on other values (e.g. theme comes from props or state): keep the reference with useMemo,
+//    so a new object is created only when theme changes
 const config = useMemo(() => ({ theme }), [theme])
 
-// 3. Pass primitives instead and sidestep the problem entirely
+// 3. Pass a primitive instead (Child takes theme directly), which has no reference problem
 <Child theme="dark" />
 ```
 
-Dependency arrays follow the same rule. With `useEffect(() => { ... }, [config])`, if `config` is recreated on every render, the effect runs after every render too.
+### Effect Dependencies Follow the Same Rule
 
-Functions behave the same way. As mentioned in Section 1, functions are also accessed through references, and an inline function created inside a component is recreated every time the component renders:
+```js
+useEffect(() => {
+  syncConfig(config)
+}, [config]) // config is a new object on every render, so the effect runs after every render
+```
+
+React also uses reference comparison to decide whether a dependency changed. If it's a new object every time, the effect re-runs every time.
+
+### Functions Too
+
+Functions are like objects: the variable holds a reference. A function written inside a component is recreated on every render:
 
 ```jsx
 function Parent() {
-  const handleSave = () => {
-    save(draft)
-  } // a new function on every render
+  const [draft, setDraft] = useState('')
 
-  return <Child onSave={handleSave} />
+  const handleSave = () => { // a new function on every render
+    save(draft)
+  }
+
+  return <Child onSave={handleSave} /> // even if Child uses memo, it renders every time
 }
 ```
 
-Even if `Child` uses `memo`, `onSave` is a new reference every time, so `memo` still fails to prevent the render. That is what `useCallback` is designed to address — it keeps the same function reference as long as its dependencies haven't changed:
+`useCallback` keeps the same function reference as long as its dependencies haven't changed:
 
 ```js
 const handleSave = useCallback(() => {
   save(draft)
-}, [draft])
+}, [draft]) // if draft hasn't changed, reuse the previous function
 ```
 
-You can think of it as the function version of `useMemo`: `useMemo` preserves the reference of a calculated **result**, while `useCallback` preserves the reference of the **function itself**.
+You can think of it as the function version of `useMemo`: `useMemo` preserves the reference of a computed result, while `useCallback` preserves the reference of the function itself.
 
-But dependency arrays must include every reactive value used by the function. If a dependency is omitted, the function may keep reading an older value captured when it was created. That problem is known as a **stale closure**, and it is one of the most common mistakes involving `useCallback`.
+Keep in mind that the dependency array must list the values used inside the function. If you leave out `draft` (writing `[]` instead), `handleSave` keeps holding the `draft` from when it was created, and always saves stale content. This problem is called a stale closure, and it is the most common mistake with `useCallback`.
 
-Two important caveats:
+### Two Reminders Before You Reach for These
 
-1. **Not every unnecessary render needs optimization.** `memo`, `useMemo`, and `useCallback` have their own comparison and bookkeeping costs. Optimize when there is an actual performance reason.
-2. **React Compiler changes how much manual memoization is necessary.** In projects using React Compiler, many of these memoization patterns are handled automatically, which greatly reduces the need for hand-written `useMemo` and `useCallback`. But the compiler still relies on code following React's rules — especially avoiding direct mutation — and reference identity still matters. Understanding references explains both why the compiler works and when it cannot safely optimize your code.
+1. **Not every unnecessary render needs fixing.** `memo`, `useMemo`, and `useCallback` have their own comparison and memoization costs. Confirm there is a real performance problem before optimizing.
+2. **React Compiler has a stable release.** In projects that enable it, the compiler handles most of this memoization automatically, greatly reducing the need for hand-written `useMemo` and `useCallback`. But the compiler is also built on the premise of "no direct mutation," and it still judges by reference. Understanding that is how you see why it works — and when it can't help.
 
-> In React, "same content" and "same reference" are two completely different things.
-
-**🚨 Common Mistake**: Adding `memo` to a child component while passing it a newly created object or function on every parent render. The optimization does nothing, while you still pay the extra cost of comparing props.
+**🚨 Common Mistake**: Adding `memo` to a child component while passing it a new object or function on every render. Performance doesn't improve, and you pay for an extra props comparison on top.
 
 ---
 
-## 9. Final Recap: Copy, Mutation, and Identity
+## 9. Recap: Copy, Mutation, and References
 
 Let's return to the original question: why does changing `copy` also change `user`?
 
-Because `const copy = user` only photocopies the claim ticket — both tickets still open the same locker. Every cloning technique differs mainly in one question: which lockers are new, and which are still shared?
+Because `const copy = user` only photocopies the claim ticket — both tickets open the same locker. Every approach after that differs in one question: which lockers are new, and which are still shared?
 
 | Operation | Locker analogy | New top-level reference? | New nested objects? |
 | --- | --- | --- | --- |
 | `b = a` | Photocopy the claim ticket | No | No |
-| `a.x = 1` (mutation) | Open the locker and modify its contents | No | No |
-| `{ ...a }`, `[...arr]` (shallow copy) | New locker, but nested claim tickets are copied | Yes | No |
-| `JSON.parse(JSON.stringify(a))` | Rebuild everything from a written inventory | Yes | Yes, but some types are lost or corrupted |
-| `structuredClone(a)` | Professionally duplicate the entire locker | Yes | Yes, for supported types |
-| Immutable update along the changed path | Open new lockers only along the changed branch | Yes | Only along the changed path |
+| `a.x = 1` (mutation) | Open the locker and change what's inside | No | No |
+| `{ ...a }`, `[...arr]` (shallow copy) | New locker, but nested parts hold only photocopied tickets | Yes | No |
+| `JSON.parse(JSON.stringify(a))` (deep clone) | Rebuy everything from a written inventory | Yes | Yes, but some types are distorted or lost |
+| `structuredClone(a)` (deep clone) | A moving company duplicates the whole locker | Yes | Yes (supported types only) |
+| Immutable update along the changed path | New lockers only along the changed branch | Yes | Only along the changed path |
 
-React's attendant only compares claim tickets. That means mutation can cause React to miss a real change, deep cloning can make React think everything changed, and creating new objects on every render can make `memo` useless. All three problems come from the same underlying misunderstanding: **not knowing when references are equal and when they are different.**
+React's attendant only checks claim tickets, so whenever the reference and the contents fall out of step, things go wrong:
 
-> The most important lesson about shallow and deep copies isn't "how many levels were copied?" — it's understanding reference identity, and which pieces of data still share the same reference.
+* **Mutation**: the contents changed, but the reference didn't. The attendant misses the change, the UI doesn't update, and `memo` and effects don't react either.
+* **Deep cloning instead of updating**: the contents didn't change, but every reference was replaced. The attendant thinks everything changed, and `memo` stops working everywhere.
+* **Creating new objects or functions on every render**: the contents didn't change, but the reference is different every time. `memo` does nothing, and effects run repeatedly.
 
-> **For React state, the goal is not to deep-clone everything. The goal is to avoid direct mutation and create new references only along the data path that actually changed.**
+All three problems share the same root: not knowing when references are the same and when they differ. So the rule for updating state is actually simple: **give the changed path new references, and reuse the old ones for everything else.**
