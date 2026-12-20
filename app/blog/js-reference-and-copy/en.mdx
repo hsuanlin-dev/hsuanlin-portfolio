@@ -623,8 +623,8 @@ Switching to `structuredClone` without noticing that the object contains a metho
 
 | Method | Strengths | Limitations |
 | --- | --- | --- |
-| ⭐ `structuredClone()` | Native; supports Date / Map / Set / circular references | Can't copy functions or DOM nodes (throws); class instances lose their prototype |
 | `JSON.parse(JSON.stringify())` | Best compatibility | Loses functions, Symbols, and `undefined`; Date / Map / Set are distorted; circular references throw |
+| `structuredClone()` | Native; supports Date / Map / Set / circular references | Can't copy functions or DOM nodes (throws); class instances lose their prototype |
 | lodash `_.cloneDeep` | Full-featured | Requires an extra package |
 
 ---

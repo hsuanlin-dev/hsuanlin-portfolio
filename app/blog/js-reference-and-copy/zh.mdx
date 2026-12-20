@@ -623,8 +623,8 @@ copy.createdAt.getTime()
 
 | 方法 | 優點 | 限制 |
 | --- | --- | --- |
-| ⭐ `structuredClone()` | 原生、支援 Date／Map／Set／循環參照 | 不能複製函式、DOM 節點（會拋錯）；class instance 會失去 prototype |
 | `JSON.parse(JSON.stringify())` | 相容性最好 | 丟失函式、Symbol、`undefined`，Date／Map／Set 會變形，循環參照會拋錯 |
+| `structuredClone()` | 原生、支援 Date／Map／Set／循環參照 | 不能複製函式、DOM 節點（會拋錯）；class instance 會失去 prototype |
 | lodash `_.cloneDeep` | 功能完整 | 需要額外引入套件 |
 
 ---
