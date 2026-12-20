@@ -4,7 +4,7 @@
 
 在 JavaScript 中，把物件指派給另一個變數並不會複製物件，只會複製指向它的 reference。spread operator（`{ ...obj }`、`[...arr]`）也只建立第一層的新容器，巢狀的物件與陣列仍由新舊兩份資料共享。`JSON.parse(JSON.stringify())` 會讓 `Date`、`Map`、`undefined` 等值失真；`structuredClone()` 是比較可靠的 deep clone，但它也不是什麼都能複製。
 
-React 用 `Object.is` 比較新舊 state 與 props，判斷依據是 **reference 有沒有改變**，而不是內容是否相同。因此，正確的 state 更新不是每次都 deep clone，而是避免直接 mutation，只在真正改變的資料路徑上建立新的 reference，其餘部分沿用原本的 reference。理解「內容相同」與「reference 相同」的差別，也是看懂 `React.memo`、`useMemo` 與 dependency array 的前提。
+React 用 `Object.is` 比較新舊 state 與 props，判斷依據是 reference 有沒有改變，而不是內容是否相同。因此，正確的 state 更新不是每次都 deep clone，而是避免直接 mutation，只在真正改變的資料路徑上建立新的 reference，其餘部分沿用原本的 reference。理解「內容相同」與「reference 相同」的差別，也是看懂 `React.memo`、`useMemo` 與 dependency array 的前提。
 
 ---
 
@@ -26,7 +26,7 @@ console.log(user.name) // 'Alex'
 
 明明宣告了兩個變數，也只改了 `copy`，`user.name` 卻跟著變成 `'Alex'`。
 
-這不是 bug，而是 JavaScript 處理物件的方式：`const copy = user` **從頭到尾沒有複製任何物件。**
+這不是 bug，而是 JavaScript 處理物件的方式：**`const copy = user` 從頭到尾沒有複製任何物件。**
 
 ### 寄物櫃與號碼牌
 
@@ -38,7 +38,7 @@ console.log(user.name) // 'Alex'
 * **號碼牌**：變數持有的 reference，告訴你該去開哪一個櫃子。
 * **櫃台管理員**：負責判斷哪些櫃子有異動。他怎麼判斷、為什麼會看走眼，要等到 React 登場才會說明，這裡先讓他待在櫃台後面。
 
-有了這個畫面，`const copy = user` 做的事就很清楚了：**把號碼牌影印一張。**
+有了這個畫面，`const copy = user` 做的事就很清楚了：**把號碼牌影印一張**。
 
 兩張號碼牌寫著同一個號碼，不管拿哪一張去開，打開的都是同一個櫃子。透過 `copy` 把名字改成 `'Alex'`，等於打開櫃子換掉裡面的東西；之後拿 `user` 那張去開，看到的當然也是 `'Alex'`。
 
@@ -70,7 +70,7 @@ console.log(a) // 1
 * **primitive**（number、string、boolean 等）的變數直接持有值本身。
 * **object、array、function** 的變數持有的是指向物件的 reference。
 
-嚴格來說，JavaScript 的指派一律是「複製變數裡存的值」，只是物件變數裡存的值本身就是一個 reference，這個模型常被稱為 **call by sharing**。這個名稱主要是用來描述物件：兩個變數共用同一個物件，透過其中一個修改內容，另一個也會看到。**primitive 則不會有這個現象，因為 primitive 無法被修改，任何「修改」其實都是產生一個新的值，所以可以直接把它理解成「變數持有值本身」。**
+嚴格來說，JavaScript 的指派一律是「複製變數裡存的值」，只是物件變數裡存的值本身就是一個 reference，這個模型常被稱為 call by sharing。這個名稱主要是用來描述物件：兩個變數共用同一個物件，透過其中一個修改內容，另一個也會看到。**primitive 則不會有這個現象，因為 primitive 無法被修改，任何「修改」其實都是產生一個新的值，所以可以直接把它理解成「變數持有值本身」。**
 
 ### 改櫃子裡的東西，和換一張號碼牌
 
@@ -118,7 +118,7 @@ resetForm(defaultValues) // defaultValues.name 已經是 'Joey'
 
 ## 2. 淺拷貝到底複製了什麼？
 
-既然 `=` 不會複製物件，很多人接著會用 spread：
+既然 `=` 不會複製物件，很多人接著會改用 spread：
 
 ```js
 const user = {
@@ -134,12 +134,17 @@ copy === user                 // false
 copy.address === user.address // true
 ```
 
-第一個比較是 `false`，表示最外層確實是一個新物件。第二個卻是 `true`，`address` 仍然是同一個。這就是 **shallow copy** 的核心。
+兩個比較的結果不一樣：
 
-用寄物櫃來說，`{ ...user }` 是**開了一個新櫃子，再把舊櫃子裡的東西逐項搬過來**：
+* `copy === user` 是 `false`：最外層確實是一個新物件。
+* `copy.address === user.address` 是 `true`：裡面的 `address` 仍然是同一個物件。
 
-* `name` 是字串，直接放進新櫃子。
-* `address` 本身是另一個櫃子，舊櫃子裡放的只是它的號碼牌。所以搬過來的也只是那張號碼牌的影本。
+這就是 shallow copy（淺拷貝）的核心：**只有最外面一層是新的，裡面的物件，新舊兩份仍然共用。**
+
+用寄物櫃來說，`{ ...user }` 是**開一個新櫃子，再把舊櫃子裡的東西逐項搬過去**：
+
+* `name` 是字串，值直接放進新櫃子。
+* `address` 本身是另一個櫃子，舊櫃子裡放的只是它的號碼牌。所以搬過去的也只是號碼牌的影本，兩張號碼牌開的是同一個櫃子。
 
 ```
 user ──→ {
@@ -154,16 +159,18 @@ copy ──→ {              │
          }
 ```
 
-所以兩種修改的結果不同：
+因此，改第一層和改內層，結果會不同：
 
 ```js
 copy.name = 'Alex'          // 只改到 copy，user.name 仍是 'Joey'
 copy.address.city = 'Tokyo' // user.address.city 也變成 'Tokyo'
 ```
 
-陣列也一樣，`[...arr]` 只建立第一層的新陣列，裡面的物件仍然共享。`Object.assign({}, obj)`、`arr.slice()`、`Array.from(arr)` 也都屬於淺拷貝。
+`name` 在新舊兩個物件裡各有一份，所以改一邊不影響另一邊。`address` 則是兩邊共用同一個物件，從哪一邊改，另一邊都看得到。
 
-層數越多，越容易忘記這件事：
+### 不管有幾層，結果都一樣
+
+上面的例子只有兩層。換成三層來看：
 
 ```js
 const state = {
@@ -179,18 +186,29 @@ nextState.user === state.user                 // true
 nextState.user.profile === state.user.profile // true
 ```
 
-spread 只換掉最外面那一個櫃子，往下每一層都是原本的櫃子。
+只有最外層的 `nextState` 是新物件，`user` 和 `profile` 兩層都還是原本的。也就是說，**不論資料有幾層，spread 都只會換掉最外面那一層，往下的每一層仍是原本的櫃子。**
 
-補充一個細節：spread 只複製物件自身可列舉的屬性，不會保留 prototype。所以 class instance 經過 `{ ...instance }` 會變成普通物件，失去原本的方法；getter 也會先被執行，再以一般值的形式複製過去。
+這個規則不只適用於 spread。`Object.assign({}, obj)`、`arr.slice()`、`Array.from(arr)` 也都是淺拷貝。陣列同理：`[...arr]` 只建立新的外層陣列，裡面的物件仍然共用。
+
+### 補充：spread 的另一個限制
+
+除了只複製一層，spread 還有一個和層數無關的特性：它只複製物件自身可列舉的屬性，不會保留 prototype。所以 class instance 經過 `{ ...instance }` 會變成普通物件，失去原本的方法；getter 也會先被執行，再以一般值的形式複製過去。
 
 **🚨 誤區代價：以為「先 spread 再修改」就是安全的草稿。**
 
+設定頁常見的做法是：進入頁面時先複製一份設定當草稿，使用者在草稿上修改，按「儲存」才套用，按「取消」就丟掉草稿，原本的設定不該有任何變化。
+
 ```js
-const draft = { ...settings }
-draft.notifications.email = false
+const settings = { notifications: { email: true } }
+
+const draft = { ...settings }     // 複製一份當草稿
+draft.notifications.email = false // 使用者在草稿上關掉 email 通知
+
+// 使用者按下「取消」，草稿丟掉，settings 應該還是 true
+console.log(settings.notifications.email) // false ❌
 ```
 
-使用者在設定頁按下「取消」，但 `settings.notifications.email` 早就被改掉了。草稿只隔離了第一層，巢狀資料從頭到尾都是共用的。
+`draft` 和 `settings` 確實是兩個不同的物件，但它們的 `notifications` 是同一個。改 `draft.notifications.email`，改到的就是 `settings` 的資料，「取消」也救不回來。
 
 ---
 
@@ -219,11 +237,11 @@ function Profile() {
 }
 ```
 
-呼叫 `setUser` 時，React 會用 `Object.is` 比較新舊 state。這裡傳進去的是同一個物件，比較結果相同，React 就會跳過這次更新。
+呼叫 `setUser` 時，React 會用 `Object.is` 比較新舊 state。這裡傳進去的是同一個物件，比較結果相同，React 就可能跳過這次更新。
 
-換成比喻：**React 這位管理員不會打開櫃子檢查內容，他只核對號碼牌**。你偷偷換了櫃子裡的東西，卻交回同一張號碼牌，管理員就會判斷「沒有異動」。
+換成比喻：**React 這位管理員不會打開櫃子檢查內容，他只核對號碼牌。** 你偷偷換了櫃子裡的東西，卻交回同一張號碼牌，管理員就會判斷「沒有異動」。
 
-React 這樣設計有它的理由。比較兩個 reference 只要一步，但要確認兩棵物件樹的內容完全相同，就得逐層走訪，資料越大成本越高。代價是開發者必須遵守一個約定：**有改變，就給新的 reference。**
+React 這樣設計有它的理由。比較兩個 reference 只要一步，但要確認兩棵物件樹的內容完全相同，就得逐層走訪，資料越大成本越高。用 reference 判斷，變更偵測又快又可預測，代價是開發者必須遵守一個約定：**有改變，就給新的 reference。**
 
 ### 畫面會在意想不到的時候更新
 
@@ -235,39 +253,11 @@ React 這樣設計有它的理由。比較兩個 reference 只要一步，但要
 | 1 | 按「改名」 | Alex | 名字：Joey，次數：0 |
 | 2 | 按「+1」 | Alex | 名字：Alex，次數：1 |
 
-按「改名」時，物件內容其實已經被改掉了，只是 React 沒有重新 render。等到按「+1」，`count` 改變觸發 render，元件才讀到被改掉的名字。
+按「改名」時，`user.name` 在記憶體裡已經變成 `'Alex'`，但 React 發現 `setUser` 收到的是同一個物件，就跳過這次更新，沒有重新執行元件，所以畫面還停在 `'Joey'`。
 
-結果就是：**按「改名」沒反應，按「+1」名字卻變了。** 就像偷換的東西一直沒被發現，直到管理員因為別的事打開櫃子才露餡。原因和症狀出現的時機對不上，這比單純不更新更難除錯。
+等到按「+1」，`count` 是新的值，React 會重新執行 `Profile`。這時元件再讀一次 `user.name`，拿到的已經是被偷改過的 `'Alex'`，名字就跟著一起更新了。
 
-### 「跳過更新」不代表元件一定沒執行
-
-在 `Profile` 裡加上 `console.log`，並放入一個子元件：
-
-```jsx
-function Profile() {
-  console.log('Profile 執行了')
-  // ...其餘同上
-  return (
-    <div>
-      {/* ... */}
-      <Child />
-    </div>
-  )
-}
-
-function Child() {
-  console.log('Child 執行了')
-  return <p>子元件</p>
-}
-```
-
-按下「改名」後，console 有時會印出：
-
-```
-Profile 執行了
-```
-
-但不會出現 `Child 執行了`，畫面也沒有任何變化。這是因為 React 有時會先執行一次 `Profile`，確認新舊 state 相同後才停下來，不再執行子元件，也不更新畫面。這是正常行為，不是 bug。所以準確的說法是：交回同一個 reference，React 會**跳過這次更新**，但**不保證元件函式完全不執行**。
+簡單說：**畫面只在 render 時才會重新讀取資料。** 就像偷換的東西一直沒被發現，直到管理員因為別的事打開櫃子才露餡。原因（改名）和症狀（按 +1 才變）出現的時機對不上，比單純不更新更難除錯。
 
 ### 正確寫法
 
@@ -287,7 +277,7 @@ setUser({ ...user, name: 'Alex' })
 
 ## 4. Nested State 要怎麼正確更新？
 
-學會外層 spread 之後，很容易寫出這段有誤的程式碼：
+第 2 節看過，`{ ...user }` 只換最外層，`address` 新舊兩份仍然共用。把同樣的寫法搬進 React，就會寫出這段有問題的程式碼：
 
 ```js
 const [user, setUser] = useState({
@@ -298,13 +288,31 @@ const [user, setUser] = useState({
 function moveToTokyo() {
   const nextUser = { ...user }
   nextUser.address.city = 'Tokyo'
+  // ❌ user.address.city：'Taipei' → 'Tokyo'（原本的 state 被改掉了）
   setUser(nextUser)
 }
 ```
 
+`user` 和 `nextUser` 是兩個不同的物件，但 `address` 指向同一個。透過 `nextUser` 改 `city`，`user` 看到的也跟著變成 `'Tokyo'`。
+
+```
+user     ──→ {
+               name: 'Joey',
+               address ─────┐
+             }              ↓
+                     { city: 'Tokyo' }  ← 原本是 'Taipei'，被改掉了
+                            ↑
+nextUser ──→ {              │
+               name: 'Joey',│
+               address ─────┘
+             }
+```
+
+### 畫面會更新，問題藏在別處
+
 這段程式碼的**畫面其實會更新**。因為 `nextUser !== user`，管理員看到新號碼牌，會照常重新 render。也因為「看起來可以動」，這個 bug 特別容易藏下來。
 
-問題出在 `nextUser.address === user.address`。你開了新的外層櫃子，卻打開舊的 `address` 櫃子改了東西。凡是只盯著 `address` 號碼牌的地方，都看不出任何變化：
+但 `nextUser.address` 仍是原本那個物件：你開了新的外層櫃子，卻打開舊的 `address` 櫃子改東西。凡是只盯著 `address` 這張號碼牌的地方，號碼沒變，就都看不出變化：
 
 ```jsx
 const AddressCard = memo(function AddressCard({ address }) {
@@ -320,16 +328,18 @@ useEffect(() => {
 // dependency 沒變，effect 不會執行
 ```
 
-此外，舊的 state 也被改掉了。如果你保存了上一版 state 來做 undo，會發現上一版的城市也是 `'Tokyo'`。
+另外，舊的 state 也被改掉了。如果你保存了上一版 state 來做 undo，會發現上一版的城市也是 `'Tokyo'`。
 
-正確做法是沿著變動的路徑，每一層都建立新物件：
+### 正確寫法
+
+沿著變動的路徑，每一層都建立新物件：
 
 ```js
 setUser({
-  ...user,
-  address: {
-    ...user.address,
-    city: 'Tokyo'
+  ...user,             // 新的 user 物件，name 沿用原值
+  address: {           // 新的 address 物件（換了新櫃子）
+    ...user.address,   // address 裡沒要改的屬性，沿用原值
+    city: 'Tokyo'      // 只有 city 是新的值
   }
 })
 ```
@@ -338,7 +348,7 @@ setUser({
 
 ```
 user（新）
- ├─ name          ← 沿用原值
+ ├─ name        ← 沿用原值
  └─ address（新）
      └─ city: 'Tokyo'
 ```
@@ -347,34 +357,119 @@ user（新）
 
 巢狀超過兩、三層時，逐層 spread 會變得冗長又容易漏。這時可以考慮兩個方向：React 文件建議的「把 state 結構攤平」，或使用 Immer 這類讓你用 mutation 語法寫、實際產生不可變更新的工具。
 
-**🚨 誤區代價**：只 spread 外層，導致內層被 mutation。畫面主體會更新，但 `memo` 子元件、依賴巢狀物件的 effect、undo 歷史都會出錯。而且出錯的地方都離真正寫錯的那一行很遠。
+**🚨 誤區代價**：只 spread 外層就呼叫 setter。畫面看起來一切正常，壞掉的地方都藏在別處，離真正寫錯的那一行很遠。
 
 ---
 
 ## 5. Array 也有相同問題
 
-陣列 state 最常見的情境是列表。例如切換 todo 的完成狀態：
+陣列 state 最常見的情境是列表。例如有一份 todo 清單：
 
 ```js
-// ❌ 外層是新陣列，但 next[index] 仍是舊物件
+const todos = [
+  { id: 1, text: '買牛奶', done: false },  // 物件 A
+  { id: 2, text: '寫文章', done: false },  // 物件 B
+]
+```
+
+使用者勾選第一筆，想把 `done` 從 `false` 切成 `true`。常見的錯誤寫法如下：
+
+```js
 const next = [...todos]
-next[index].done = !next[index].done
+next[0].done = !next[0].done
+// ❌ next[0] 和 todos[0] 是同一個物件 A
+// 物件 A 的 done：false → true
+// 所以舊的 todos[0].done 也變成 true（原本的 state 被改掉了）
 setTodos(next)
 ```
 
-這和上一節是同一個陷阱：新陣列是新的櫃子排列，但每一格放的仍是舊物件的號碼牌。改了 `next[index].done`，就等於改了原本的 todo。如果 `TodoItem` 用了 `memo`，它收到的 `todo` reference 沒變，就不會重新 render。
+這和上一節是同一個陷阱。先看 `const next = [...todos]` 執行之後，兩個陣列長什麼樣：
 
-正確寫法是用 `map`，只替換被修改的那一筆：
-
-```js
-setTodos(todos.map(todo =>
-  todo.id === id ? { ...todo, done: !todo.done } : todo
-))
+```
+todos ──► 陣列①  [ 指向A , 指向B ]
+                     ↑      ↑
+next  ──► 陣列②  [ 指向A , 指向B ]
 ```
 
-被修改的那一格換成新櫃子，其餘各格繼續沿用舊號碼牌。
+陣列①和陣列②是兩個不同的陣列，但每一格指向的是**同一個物件 A、同一個物件 B**。`[...todos]` 只複製了外層的排列，沒有複製裡面的 todo 物件。就像換了一個全新的櫃子，但每一格放的還是舊號碼牌。
 
-另一個要注意的是：**有些陣列方法本身就會 mutation**。
+所以 `next[0].done` 被切成 `true`，改到的其實是物件 A 本身，舊的 `todos` 也跟著被改了，等於偷偷 mutation 了原本的 state。
+
+接著 `setTodos(next)`，React 看到陣列是新的，列表會重新 render，表面上沒問題。真正的問題出在每一列的元件。假設列表是這樣渲染的，其中 `TodoItem` 用 `memo` 包起來：
+
+```jsx
+const TodoItem = memo(function TodoItem({ todo }) {
+  // done 為 true 顯示 ✅，done 為 false 顯示 ⬜
+  return <li>{todo.done ? '✅' : '⬜'} {todo.text}</li>
+})
+
+function TodoList({ todos }) {
+  return (
+    <ul>
+      {todos.map(todo => <TodoItem key={todo.id} todo={todo} />)}
+    </ul>
+  )
+}
+```
+
+`memo` 的作用是：如果傳進來的 props 的 reference 跟上次一樣，就跳過這次 render。更新之後會發生這些事：
+
+1. `TodoList` 收到新陣列，重新 render，並把每個 todo 傳給 `TodoItem`。
+2. 第一列拿到的 `todo` 是物件 A，上一次拿到的也是物件 A，**同一個 reference**。
+3. `memo` 判斷「沒變」，跳過這一列的 render。
+4. 物件 A 的 `done` 雖然已經是 `true`（應該顯示 ✅），這一列卻沒有重新執行，畫面還是 ⬜。
+
+`memo` 只比 reference，不看內容。內容變了，reference 沒變，管理員就當作沒事。
+
+### 正確寫法
+
+用 `map`，只替換被修改的那一筆：
+
+```js
+function toggleTodo(id) {      // id：使用者點的那一筆的 id
+  setTodos(todos.map(todo =>   // todos 是整個陣列；todo 是 map 每一輪交出來的「其中一筆」
+    todo.id === id
+      ? { ...todo, done: !todo.done }   // 是要改的那筆：複製成新物件，並把 done 取反
+      : todo                            // 不是：原封不動，沿用同一個物件
+  ))
+}
+```
+
+`map` 會把陣列裡的每一筆輪流交給你，每一輪都跑一次上面的判斷，再把每輪回傳的值收集成新陣列。假設使用者點的是第一筆（`id` 為 1），過程是：
+
+| 輪次 | 這一輪的 `todo` | `todo.id === id` | 回傳 |
+| --- | --- | --- | --- |
+| 第 1 輪 | 物件 A（`id: 1`） | `1 === 1`，成立 | 新物件 A'，`done` 變成 `true` |
+| 第 2 輪 | 物件 B（`id: 2`） | `2 === 1`，不成立 | 原本的物件 B，沒有複製 |
+
+`{ ...todo, done: !todo.done }` 這一行做了兩件事：先用 `...todo` 把這一筆的所有屬性複製過來，再用 `done: !todo.done` 把 `done` 取反。後寫的屬性會蓋掉先寫的，所以 `done` 會是新的值，其他屬性（`id`、`text`）維持不變。
+
+新舊陣列會長這樣：
+
+```
+舊 todos ──► [ 指向A  ,  指向B ]
+                 │         │
+                 ▼         │
+           物件A（舊）      │
+           done: false     │
+                           ▼
+                    物件B（沿用）  ← 新舊陣列共用同一個物件
+                    done: false
+                           ▲
+                           │
+ 新陣列  ──►  [ 指向A' ,  指向B ]
+                 │
+                 ▼
+          物件A'（新）  ← 全新建立的物件
+          done: true
+```
+
+* **第一格（被修改的那筆）**：新陣列指向全新建立的物件 A'，舊的 A 原封不動。`memo` 發現 reference 不同，會重新 render。
+* **第二格（沒被修改的那筆）**：兩個陣列指向同一個物件 B，因為沒被修改，不需要複製。`memo` 判斷沒變，會跳過 render，效能也保住了。
+
+簡單來說，改了哪一筆，就要給那一筆新的 reference。只換外層陣列是不夠的。
+
+### 有些陣列方法本身就會 mutation
 
 | 會修改原陣列 | 回傳新陣列 |
 | --- | --- |
@@ -391,9 +486,9 @@ setTodos(todos.map(todo =>
 
 ---
 
-## 6. Deep Clone 不是 React 的萬靈丹
+## 6. 乾脆每次都整個複製，不行嗎？
 
-看完前面幾節，很自然會想：「每次更新都整個 deep clone，不就不用煩惱了？」
+看完前面幾節，很自然會想：既然淺拷貝只複製一層，那乾脆每一層都複製，每次更新都整個複製一份，不就不用煩惱了？這種把每一層都複製一遍的做法，稱為 **deep clone（深拷貝）**。
 
 這會走到另一個極端。deep clone 會讓**每一層、每一個物件**都換成新的 reference。對只看號碼牌的管理員來說，整座寄物櫃都換過了：
 
@@ -401,7 +496,7 @@ setTodos(todos.map(todo =>
 * 所有以物件當 dependency 的 effect 都會重新執行。
 * 每次更新都要複製整棵資料樹，資料越大越慢。
 
-換句話說，deep clone 製造的是「內容相同，但 reference 不同」的物件。這恰好是 React 用來判斷變化的依據最不擅長處理的情況。
+換句話說，deep clone 製造的是「內容相同，但 reference 不同」的物件。這恰好是只核對 reference 的 React 最容易誤判的情況。
 
 React state 需要的不是整棵複製，而是：
 
@@ -422,9 +517,11 @@ state（新）
 
 ---
 
-## 7. JSON Clone 與 structuredClone
+## 7. 常見的深拷貝（Deep Clone）方式
 
-即使不用在 React state，deep clone 仍然有正當用途。例如讓編輯中的草稿和原始資料完全隔離，或準備測試資料。這時候要選對工具。
+在 React state 更新之外，deep clone 仍然有它的用途。例如設定頁的草稿：使用者修改的是複製出來的草稿，按「取消」時原本的設定要完全不受影響，這就需要每一層都隔離。準備測試資料時，也常需要這樣的複製。
+
+JavaScript 裡常見的 deep clone 做法有 `JSON.parse(JSON.stringify())`、`structuredClone()`，以及 lodash 的 `_.cloneDeep`。它們都能從第一層到最深一層建立新的物件，但能複製的資料型別範圍不同，用錯就會出問題。
 
 ### JSON.parse(JSON.stringify())
 
@@ -440,13 +537,16 @@ const original = {
 }
 
 const copy = JSON.parse(JSON.stringify(original))
+// copy 變成：
 // {
-//   createdAt: '2026-10-02T00:00:00.000Z', ← Date 變成字串
-//   tags: {},                              ← Set 變成空物件
-//   scores: [null, null, null]             ← 陣列中的特殊值變成 null
+//   createdAt: '2026-10-02T00:00:00.000Z',   ← Date 變成字串
+//   tags: {},                                ← Set 變成空物件
+//   scores: [null, null, null]               ← 陣列中的特殊值變成 null
 // }
-// note 和 format 直接消失
+// note 和 format 直接消失（物件裡的 undefined 和 function 會被省略）
 ```
+
+整理成表格：
 
 | 原始值 | 結果 |
 | --- | --- |
@@ -456,126 +556,193 @@ const copy = JSON.parse(JSON.stringify(original))
 | `NaN`、`Infinity` | 變成 `null` |
 | 循環參照、`BigInt` | 直接拋出 `TypeError` |
 
-這些不是 bug。JSON 是資料交換格式，它的設計目的本來就不是通用的物件複製。
+這些不是 bug。JSON 是資料交換格式，設計目的本來就不是通用的物件複製。
 
 ### structuredClone()
 
-`structuredClone()` 是瀏覽器和 Node.js（17 版起）內建的 deep clone。它支援 `Date`、`Map`、`Set`、`RegExp`、typed array，也能正確處理循環參照：
+`structuredClone()` 是瀏覽器和 Node.js（17 版起）內建的 deep clone。它支援 `Date`、`Map`、`Set`、`RegExp`、typed array，也能正確處理循環參照。把上面的資料拿掉 `format()` 之後，交給它處理：
 
 ```js
-const copy = structuredClone(original)
+const data = {
+  createdAt: new Date('2026-10-02'),
+  tags: new Set(['js', 'react']),
+  note: undefined,
+  scores: [undefined, NaN, Infinity]
+}
 
-copy.createdAt instanceof Date // true
-copy.tags instanceof Set       // true
+const copy = structuredClone(data)
+
+copy.createdAt instanceof Date // true，仍然是 Date
+copy.tags instanceof Set       // true，仍然是 Set
+copy.scores                    // [undefined, NaN, Infinity]，特殊值也保留
 ```
 
 它比較像**專業搬家公司整櫃複製**，但有些東西搬家公司不收，有些搬過去會變樣：
 
-* **function**：直接拋出 `DataCloneError`，所以上例的 `original` 因為有 `format()` 其實會失敗，要先移除方法才能複製。
+* **function**：直接拋出 `DataCloneError`。所以上面特地拿掉 `format()`，原本的 `original` 如果直接交給 `structuredClone` 會失敗。
 * **DOM 節點**：同樣拋出 `DataCloneError`。
-* **class instance**：會失去 prototype，變成普通物件，方法也不見了。
-* **getter / setter**：property descriptor 不會保留。
+* **class instance**：會失去 prototype，變成普通物件，方法也不見了（和第 2 節的 spread 一樣）。
+* **getter / setter**：不會保留，getter 會先被執行，再以一般值的形式複製過去。
 
-所以 `structuredClone` 是比 JSON 更好的 deep clone，但只在它支援的型別範圍內成立。
+所以 `structuredClone` 是比 JSON 更可靠的 deep clone，但只在它支援的型別範圍內成立。資料裡如果有 function 或 class instance，複製之前要先確認會不會失敗或被丟掉。
 
-> 能 deep clone，不代表每次 React state 更新都應該 deep clone。
+### lodash 的 `_.cloneDeep`
 
-**🚨 誤區代價**：用 JSON 複製含有 `Date` 的資料後，呼叫 `copy.createdAt.getTime()` 會出現 `getTime is not a function`。改用 `structuredClone` 卻沒注意到物件裡有方法，則會在執行時拋出 `DataCloneError`。
+如果資料裡有 class instance，或專案本來就有用 lodash，可以用 `_.cloneDeep`（需要先安裝：`npm install lodash`）：
+
+```js
+import _ from 'lodash'
+
+const copy = _.cloneDeep(original) // 使用第一個範例的 original，包含 format()
+
+copy.createdAt instanceof Date  // true
+copy.tags instanceof Set        // true
+copy.format === original.format // true，function 不會被複製，新舊兩邊共用同一個
+```
+
+和 `structuredClone` 比起來：
+
+* **function**：不會拋出錯誤，但也不會複製，新舊物件裡的是同一個 function。
+* **class instance**：會保留 prototype，方法還在。
+* **代價**：多一個套件依賴。如果資料沒有這兩種東西，用 `structuredClone` 就夠了。
+
+**🚨 誤區代價：用錯工具，錯誤會在很後面才出現。**
+
+```js
+const order = { createdAt: new Date('2026-10-02') }
+
+const copy = JSON.parse(JSON.stringify(order))
+copy.createdAt.getTime()
+// ❌ getTime is not a function
+// createdAt 已經變成字串 '2026-10-02T00:00:00.000Z'，不再是 Date
+```
+
+改用 `structuredClone` 卻沒注意到物件裡有方法，則會直接在執行時拋出 `DataCloneError`。
+
+### 小結
+
+| 方法 | 優點 | 限制 |
+| --- | --- | --- |
+| ⭐ `structuredClone()` | 原生、支援 Date／Map／Set／循環參照 | 不能複製函式、DOM 節點（會拋錯）；class instance 會失去 prototype |
+| `JSON.parse(JSON.stringify())` | 相容性最好 | 丟失函式、Symbol、`undefined`，Date／Map／Set 會變形，循環參照會拋錯 |
+| lodash `_.cloneDeep` | 功能完整 | 需要額外引入套件 |
 
 ---
 
-## 8. Reference Equality 與 React 效能
+## 8. Reference 不只影響 state，也影響 memo 和 effect
 
-reference 不只決定 state 會不會更新，也影響 React 能不能跳過不必要的 render。
+最常見的情況是：明明幫子元件加了 `memo`，它還是每次都跟著重新 render。原因就出在 reference。
+
+### 每次 render 都產生新物件
 
 ```jsx
 const Child = memo(function Child({ config }) {
-  // ...
+  return <p>主題：{config.theme}</p>
 })
 
 function Parent() {
   const [count, setCount] = useState(0)
-  const config = { theme: 'dark' }
+  const config = { theme: 'dark' } // 每次 render 都會重新執行，產生一個新物件
 
-  return <Child config={config} />
+  return (
+    <div>
+      <button onClick={() => setCount(count + 1)}>+1</button>
+      <Child config={config} />
+    </div>
+  )
 }
 ```
 
-`memo` 會用 `Object.is` 逐一比較新舊 props。問題是 `Parent` 每次 render 都會重新執行 `const config = { theme: 'dark' }`，產生一個新物件：
+`memo` 的作用是：如果傳進來的 props 跟上次一樣，就跳過這次 render。它用 `Object.is` 逐一比較新舊 props，也就是比較 reference。
+
+按下「+1」之後，`Parent` 重新 render，`const config = { theme: 'dark' }` 也會再執行一次：
 
 ```js
-previousConfig !== nextConfig // 內容一樣，reference 不同
+// 第一次 render 的 config：{ theme: 'dark' }  ← 物件 ①
+// 按下 +1 後的 config：   { theme: 'dark' }  ← 物件 ②
+// 內容一樣，但 ① !== ②，reference 不同
 ```
 
-這就像**每次都開一個新櫃子，放進一模一樣的東西**。管理員只核對號碼牌，於是每次都判斷「有異動」。結果 `count` 一改變，`Child` 就跟著 render，`memo` 形同虛設。
+這就像**每次都開一個新櫃子，放進一模一樣的東西**。管理員只核對號碼牌，每次都判斷「有異動」，於是 `Child` 跟著重新 render，`memo` 形同虛設。
 
 常見的修正方式有三種：
 
 ```jsx
-// 1. 內容固定時，移到元件外面
+// 1. 內容固定：移到元件外面，只建立一次
 const config = { theme: 'dark' }
 
-// 2. 內容依賴其他值時，用 useMemo 保留 reference
+// 2. 內容依賴其他值（例如 theme 來自 props 或 state）：用 useMemo 保留 reference，
+//    只有 theme 改變時才會產生新物件
 const config = useMemo(() => ({ theme }), [theme])
 
-// 3. 改傳 primitive，直接避開問題
+// 3. 改傳 primitive（Child 改成直接接收 theme），沒有 reference 的問題
 <Child theme="dark" />
 ```
 
-dependency array 也是同樣的規則。`useEffect(() => { ... }, [config])` 如果 `config` 每次都是新物件，effect 就會在每次 render 後都執行。
+### effect 的 dependency 也是同樣的規則
 
-function 也是同樣的道理。第 1 節提過，function 和物件一樣，變數持有的是 reference，而元件裡的 inline function 每次 render 都會重新建立：
+```js
+useEffect(() => {
+  syncConfig(config)
+}, [config]) // config 每次 render 都是新物件，effect 每次 render 後都會執行
+```
+
+React 判斷 dependency 有沒有改變，用的也是 reference 比較，所以每次都是新物件，effect 就每次都重跑。
+
+### function 也一樣
+
+function 和物件一樣，變數持有的是 reference。元件裡寫的 function，每次 render 都會重新建立：
 
 ```jsx
 function Parent() {
-  const handleSave = () => {
-    save(draft)
-  } // 每次 render 都是新的 function
+  const [draft, setDraft] = useState('')
 
-  return <Child onSave={handleSave} />
+  const handleSave = () => { // 每次 render 都是新的 function
+    save(draft)
+  }
+
+  return <Child onSave={handleSave} /> // Child 即使用了 memo，也會每次都 render
 }
 ```
 
-即使 `Child` 用了 `memo`，`onSave` 每次都是新的 reference，`memo` 一樣失效。`useCallback` 的作用，就是在 dependency 沒變時保留同一個 function reference：
+`useCallback` 的作用，就是在 dependency 沒變時，保留同一個 function reference：
 
 ```js
 const handleSave = useCallback(() => {
   save(draft)
-}, [draft])
+}, [draft]) // draft 沒變，就沿用上一次的 function
 ```
 
-可以把它理解成 function 版的 `useMemo`：`useMemo` 保留計算結果的 reference，`useCallback` 保留 function 本身的 reference。
+可以把它理解成 function 版的 `useMemo`：`useMemo` 保留的是計算結果的 reference，`useCallback` 保留的是 function 本身的 reference。
 
-使用時要注意，dependency array 必須列出 function 內用到的值。漏列的話，function 會一直讀到建立當下的舊資料，這種問題稱為 **stale closure**，是使用 `useCallback` 最常見的錯誤。
+使用時要注意，dependency array 必須列出 function 裡用到的值。如果漏掉 `draft`（寫成 `[]`），`handleSave` 就會一直拿著建立當下的 `draft`，存到的永遠是舊內容。這種問題稱為 stale closure，是 `useCallback` 最常見的錯誤。
 
-兩個但書：
+### 使用前的兩個提醒
 
 1. **不是每次多餘的 render 都需要處理。** `memo`、`useMemo`、`useCallback` 本身也有比較與記憶的成本，應該先確認真的有效能問題再優化。
-2. **React Compiler 推出穩定版後**，開啟它的專案會由編譯器自動處理大部分這類 memoization，手寫 `useMemo`、`useCallback` 的需求大幅減少。不過 Compiler 的前提就是「不直接 mutation」，判斷依據依然是 reference。理解這件事，才能看懂 Compiler 為什麼有效，以及它在什麼情況下無法幫你。
+2. **React Compiler 已經釋出穩定版。** 啟用它的專案，編譯器會自動處理大部分這類 memoization，手寫 `useMemo`、`useCallback` 的需求大幅減少。不過 Compiler 也是建立在「不直接 mutation」的前提上，判斷依據依然是 reference。理解這件事，才能看懂它為什麼有效，以及它在什麼情況下幫不上忙。
 
-> React 世界裡，「內容相同」和「reference 相同」是兩件不同的事。
+**🚨 誤區代價**：幫子元件加了 `memo`，卻每次 render 都傳入新的物件或 function。效能沒有改善，反而多了一次 props 比較的成本。
 
-**🚨 誤區代價**：幫子元件加了 `memo`，卻每次 render 都傳入新的物件或 function。效能沒有改善，還多付了一次 props 比較的成本。
-
----
-
-## 9. 最終整理：Copy、Mutation、Identity
+## 9. 整理：Copy、Mutation 與 Reference
 
 回到開頭的問題：為什麼改了 `copy`，`user` 也跟著變？
 
-因為 `const copy = user` 只是影印了號碼牌，兩張號碼牌開的是同一個櫃子。之後的每一種複製方式，差別都在於「哪些櫃子是新的，哪些仍然共享」：
+因為 `const copy = user` 只是影印了號碼牌，兩張號碼牌開的是同一個櫃子。之後的每一種寫法，差別都在於「哪些櫃子是新的，哪些仍然共享」：
 
 | 操作 | 寄物櫃比喻 | 第一層是新 reference？ | 巢狀物件是新的？ |
 | --- | --- | --- | --- |
 | `b = a` | 影印號碼牌 | 否 | 否 |
 | `a.x = 1`（mutation） | 打開櫃子改東西 | 否 | 否 |
 | `{ ...a }`、`[...arr]`（淺拷貝） | 開新櫃子，巢狀部分只放號碼牌影本 | 是 | 否 |
-| `JSON.parse(JSON.stringify(a))` | 照清單重新採購 | 是 | 是，但部分型別失真或消失 |
-| `structuredClone(a)` | 搬家公司整櫃複製 | 是 | 是（限支援的型別） |
+| `JSON.parse(JSON.stringify(a))`（deep clone） | 照清單重新採購 | 是 | 是，但部分型別失真或消失 |
+| `structuredClone(a)`（deep clone） | 搬家公司整櫃複製 | 是 | 是（限支援的型別） |
 | 沿變動路徑的 immutable update | 只為變動的那一路開新櫃子 | 是 | 只有變動路徑上的是新的 |
 
-React 這位管理員只核對號碼牌。所以 mutation 會讓他看漏變化，deep clone 會讓他誤以為一切都變了，每次 render 都建立新物件則會讓 `memo` 白做。三種問題的根源都一樣：**沒有搞清楚 reference 何時相同、何時不同。**
+React 這位管理員只核對號碼牌，所以 reference 和內容一旦對不上，就會出問題：
 
-> Shallow copy 和 deep copy 真正重要的，不是「複製了幾層」，而是你是否理解 reference identity，以及哪些資料其實仍然是共享的。
+* **mutation**：內容變了，reference 沒變。管理員看漏變化，畫面不更新，`memo` 和 effect 也沒反應。
+* **用 deep clone 取代更新**：內容沒變，reference 卻整批換新。管理員以為每個地方都有異動，`memo` 全面失效。
+* **每次 render 都建立新的物件或 function**：內容沒變，reference 卻每次不同。`memo` 白做，effect 重複執行。
 
-> **React state 更新的關鍵，也不是每次 deep clone，而是避免直接 mutation，並在真正改變的資料路徑上建立新的 references。**
+三種問題的根源都一樣：沒有搞清楚 reference 何時相同、何時不同。所以 state 更新的原則其實很單純：**有變動的那一路給新的 reference，沒變動的部分沿用舊的。**
